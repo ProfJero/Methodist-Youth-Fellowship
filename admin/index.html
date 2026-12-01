@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Methodist Youth Fellowship | Admin Portal</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <link rel="icon" type="img/png" href="myf.png">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" integrity="sha512-GsLlZN/3F2ErC5ifS5QtgpiJtWd43JWSuIgh7mbzZ8zBps+dvLusV+eNQATqgA/HdeKFVgA5v3S/cIrLF7QnIg==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+
+    <!-- PWA Meta Tags for Admin Panel 
+    <link rel="manifest" href="/manifest.json">
+    <meta name="theme-color" content="#0541c6">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="MYF Admin">
+    <link rel="apple-touch-icon" href="/icons/admin-icon-192.png">
+    -->
+
+    <style>
+    /* Prevent flash of unstyled content */
+    .dashboard-container {
+        display: none;
+    }
+    
+    /* Ensure proper initial state */
+    body.loaded .dashboard-container {
+        display: block;
+    }
+    
+    body.loaded .login-container {
+        display: none;
+    }
+    
+    /* Toast styles if not already present */
+    .toast {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        background: white;
+        padding: 12px 20px;
+        border-radius: 12px;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        z-index: 10000;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-family: 'Inter', sans-serif;
+        font-size: 14px;
+        animation: slideIn 0.3s ease;
+    }
+    
+    .toast-success {
+        border-left: 4px solid #2e7d32;
+    }
+    .toast-success i {
+        color: #2e7d32;
+    }
+    .toast-info {
+        border-left: 4px solid #0541c6;
+    }
+    .toast-info i {
+        color: #0541c6;
+    }
+    
+    @keyframes slideIn {
+        from {
+            transform: translateX(100%);
+            opacity: 0;
+        }
+        to {
+            transform: translateX(0);
+            opacity: 1;
+        }
+    }
+    
+    .connection-status {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        text-align: center;
+        padding: 10px;
+        font-size: 13px;
+        z-index: 10000;
+        font-weight: 500;
+        transform: translateY(-100%);
+        transition: transform 0.3s ease;
+    }
+    
+    .connection-status.offline {
+        background: #c62828;
+        color: white;
+        transform: translateY(0);
+    }
+    
+    .connection-status.online {
+        background: #2e7d32;
+        color: white;
+        transform: translateY(0);
+    }
+</style>
+</head>
+<body>
+
+<!-- LOGIN PAGE -->
+<div id="loginContainer" class="login-container">
+    <div class="login-card">
+        <div class="login-header">
+            <div class="church-icon">
+                <img src="myf.png" alt="Methodist Youth Fellowship Logo" width="90px">
+            </div>
+            <h2>Methodist Youth Fellowship</h2>
+            <p>Asamankese Circuit • Admin Portal</p>
+        </div>
+        <form id="loginForm">
+            <div class="input-group">
+                <i class="fas fa-envelope"></i>
+                <input type="email" id="loginEmail" placeholder="Email Address" required>
+            </div>
+            <div class="input-group">
+                <i class="fas fa-lock"></i>
+                <input type="password" id="loginPassword" placeholder="Password" required>
+            </div>
+            <button type="submit" id="loginBtn" class="btn-primary">
+                <i class="fas fa-sign-in-alt"></i> Sign In
+            </button>
+        </form>
+    </div>
+</div>
+
+<!-- MAIN DASHBOARD -->
+<div id="dashboardContainer" class="dashboard-container hidden">
+    <!-- Mobile Header -->
+    <div class="mobile-header">
+        <div class="logo">
+            <img src="myf.png" alt="Methodist Youth Fellowship Logo" width="40px">
+            <h3>Methodist Youth Fellowship</h3>
+            <p>Asamankese Circuit • Admin Portal</p>
+        </div>
+        <button id="mobileMenuToggle" class="menu-toggle">
+            <i class="fas fa-bars"></i>
+        </button>
+    </div>
+
+    <div class="app-wrapper">
+        <!-- Sidebar -->
+        <aside id="sidebar" class="sidebar">
+            <div class="sidebar-header">
+                <div class="church-logo">
+                    <img src="myf.png" alt="Methodist Youth Fellowship Logo" width="40px">
+                    <div>
+                        <h3>Methodist Youth Fellowship</h3>
+                        <p>Asamankese Circuit • Admin Portal</p>
+                    </div>
+                </div>
+                <div class="user-info">
+                    <div class="user-avatar">
+                        <i class="fas fa-user-circle"></i>
+                    </div>
+                    <div class="user-details">
+                        <span id="userRoleDisplay" class="user-role">Loading...</span>
+                        <span id="userBranchDisplay" class="user-branch"></span>
+                        <span id="currentUserEmail" class="user-email"></span>
+                    </div>
+                </div>
+            </div>
+            <nav class="sidebar-nav">
+                <a href="#" class="nav-item" data-tab="dashboard">
+                    <i class="fas fa-chart-line"></i>
+                    <span>Dashboard</span>
+                </a>
+                <a href="#" class="nav-item active" data-tab="members">
+                    <i class="fas fa-users"></i>
+                    <span>Members</span>
+                </a>
+                <a href="#" class="nav-item" data-tab="branches">
+                    <i class="fas fa-sitemap"></i>
+                    <span>Branches</span>
+                </a>
+                <a href="#" class="nav-item" data-tab="admins">
+                    <i class="fas fa-user-shield"></i>
+                    <span>Admins</span>
+                </a>
+                <a href="#" class="nav-item" data-tab="announcements">
+                    <i class="fas fa-bullhorn"></i>
+                    <span>Announcements</span>
+                </a>
+                <a href="#" class="nav-item" data-tab="devotionals">
+                    <i class="fas fa-bible"></i>
+                    <span>Devotionals</span>
+                </a>
+                <a href="#" class="nav-item" data-tab="pending">
+                    <i class="fas fa-clock"></i>
+                    <span>Pending Approvals</span>
+                    <span id="pendingBadge" class="pending-badge-count">0</span>
+                </a>
+                <!-- In your sidebar navigation, add this item -->
+                <a href="#" class="nav-item" data-tab="pinresetrequests">
+                    <i class="fas fa-key"></i>
+                    <span>PIN Reset Requests</span>
+                    <span id="pinResetBadge" class="pending-badge-count" style="display:none;">0</span>
+                </a>
+                <a href="#" class="nav-item" data-tab="settings">
+                    <i class="fas fa-cog"></i>
+                    <span>Settings</span>
+                </a>
+            </nav>
+            <button id="logoutBtn" class="logout-btn">
+                <i class="fas fa-sign-out-alt"></i> Logout
+            </button>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <div class="content-header">
+                <h1 id="pageTitle">Members Management</h1>
+                <div class="header-actions">
+                    <div class="notification-bell" id="notificationBell">
+                        <i class="fas fa-bell"></i>
+                        <span id="notificationBadge" class="notification-badge hidden">0</span>
+                    </div>
+                </div>
+            </div>
+            <div id="tabContent" class="tab-content">
+                <div class="loading-spinner">
+                    <i class="fas fa-spinner fa-pulse"></i>
+                    <p>Loading dashboard...</p>
+                </div>
+            </div>
+        </main>
+    </div>
+</div>
+
+<!-- Notification Panel -->
+<div id="notificationPanel" class="notification-panel hidden">
+    <div class="notification-header">
+        <h3><i class="fas fa-bell"></i> Notifications</h3>
+        <button id="closeNotificationPanel" class="close-btn">&times;</button>
+    </div>
+    <div class="notification-actions">
+        <button id="markAllReadBtn" class="btn-outline small">Mark All Read</button>
+        <button id="clearAllNotificationsBtn" class="btn-outline small danger">Clear All</button>
+    </div>
+    <div id="notificationList" class="notification-list">
+        <div class="notification-empty">No notifications</div>
+    </div>
+</div>
+
+<!-- PWA Service Worker Registration
+<script>
+// PWA Install Variables for Admin
+let deferredPrompt = null;
+let installPopupShown = false;
+let isReloading = false; // Prevent multiple reloads
+
+function showInstallPopup() {
+    if (installPopupShown) return;
+    if (window.matchMedia('(display-mode: standalone)').matches) return;
+    if (localStorage.getItem('adminInstallPromptDismissed') === 'true') return;
+    
+    const popupHtml = `
+        <div class="install-popup-overlay" id="installPopupOverlay">
+            <div class="install-popup">
+                <div class="install-popup-content">
+                    <div class="install-popup-icon">
+                        <i class="fas fa-user-shield"></i>
+                    </div>
+                    <div class="install-popup-text">
+                        <h4><i class="fas fa-rocket"></i> Install MYF Admin App</h4>
+                        <p>Manage members faster with the dedicated admin app!</p>
+                    </div>
+                </div>
+                <div class="install-popup-buttons">
+                    <button id="installNowBtn" class="install-btn">
+                        <i class="fas fa-download"></i> Install Now
+                    </button>
+                    <button id="dismissInstallBtn" class="dismiss-install-btn">
+                        <i class="fas fa-times"></i> Maybe Later
+                    </button>
+                </div>
+            </div>
+        </div>
+    `;
+    
+    const popupContainer = document.createElement('div');
+    popupContainer.innerHTML = popupHtml;
+    document.body.appendChild(popupContainer);
+    
+    const installBtn = document.getElementById('installNowBtn');
+    const dismissBtn = document.getElementById('dismissInstallBtn');
+    const overlay = document.getElementById('installPopupOverlay');
+    
+    if (installBtn) {
+        installBtn.addEventListener('click', async () => {
+            if (deferredPrompt) {
+                deferredPrompt.prompt();
+                const { outcome } = await deferredPrompt.userChoice;
+                if (outcome === 'accepted') {
+                    console.log('Admin accepted the install prompt');
+                    localStorage.setItem('adminAppInstalled', 'true');
+                    showToast("Thank you for installing MYF Admin! 🎉", 'success');
+                }
+                deferredPrompt = null;
+            } else {
+                showToast("Tap the menu button and select 'Add to Home Screen' to install.", 'info');
+            }
+            overlay.remove();
+            installPopupShown = true;
+            localStorage.setItem('adminInstallPromptDismissed', 'true');
+        });
+    }
+    
+    if (dismissBtn) {
+        dismissBtn.addEventListener('click', () => {
+            overlay.remove();
+            installPopupShown = true;
+            localStorage.setItem('adminInstallPromptDismissed', 'true');
+            showToast("You can install the admin app later from the browser menu.", 'info');
+        });
+    }
+}
+
+// Listen for beforeinstallprompt event
+window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    setTimeout(() => {
+        showInstallPopup();
+    }, 2000);
+});
+
+// iOS support
+function isIOS() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+}
+
+if (isIOS()) {
+    setTimeout(() => {
+        if (!installPopupShown && !localStorage.getItem('adminInstallPromptDismissed') && 
+            !window.matchMedia('(display-mode: standalone)').matches) {
+            const iosPopupHtml = `
+                <div class="install-popup-overlay" id="installPopupOverlay">
+                    <div class="install-popup">
+                        <div class="install-popup-content">
+                            <div class="install-popup-icon">
+                                <i class="fab fa-apple"></i>
+                            </div>
+                            <div class="install-popup-text">
+                                <h4><i class="fas fa-rocket"></i> Install on iOS</h4>
+                                <p>Tap <i class="fas fa-share-alt"></i> Share → Add to Home Screen</p>
+                            </div>
+                        </div>
+                        <div class="install-popup-buttons">
+                            <button id="dismissInstallBtn" class="dismiss-install-btn">
+                                <i class="fas fa-times"></i> Dismiss
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            const popupContainer = document.createElement('div');
+            popupContainer.innerHTML = iosPopupHtml;
+            document.body.appendChild(popupContainer);
+            
+            document.getElementById('dismissInstallBtn')?.addEventListener('click', () => {
+                popupContainer.remove();
+                localStorage.setItem('adminInstallPromptDismissed', 'true');
+            });
+            installPopupShown = true;
+        }
+    }, 2000);
+}
+
+window.addEventListener('appinstalled', () => {
+    console.log('Admin PWA was installed');
+    localStorage.setItem('adminAppInstalled', 'true');
+    deferredPrompt = null;
+    const popup = document.getElementById('installPopupOverlay');
+    if (popup) popup.remove();
+});
+
+// Service Worker Registration - with better error handling
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        // Small delay to ensure page is fully loaded
+        setTimeout(() => {
+            navigator.serviceWorker.register('/service-worker.js')
+                .then(reg => {
+                    console.log('Admin Service Worker registered:', reg.scope);
+                    
+                    // Check for updates without auto-reloading
+                    reg.addEventListener('updatefound', () => {
+                        const newWorker = reg.installing;
+                        newWorker.addEventListener('statechange', () => {
+                            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                                // Show notification instead of auto-reload
+                                showToast("New admin version available! Refresh to update.", 'info');
+                            }
+                        });
+                    });
+                })
+                .catch(err => {
+                    console.error('Admin Service Worker registration failed:', err);
+                    // Service worker failed but app still works - just log it
+                });
+        }, 1000);
+    });
+}
+
+// Online/Offline detection - WITHOUT auto-reload
+function updateConnectionStatus() {
+    let statusBar = document.getElementById('connectionStatus');
+    if (!statusBar) {
+        statusBar = document.createElement('div');
+        statusBar.id = 'connectionStatus';
+        statusBar.className = 'connection-status';
+        document.body.insertBefore(statusBar, document.body.firstChild);
+    }
+    
+    if (!navigator.onLine) {
+        statusBar.textContent = '📡 You are offline. Admin features may be limited.';
+        statusBar.className = 'connection-status offline';
+        statusBar.style.display = 'block';
+    } else {
+        statusBar.textContent = '✅ You are back online!';
+        statusBar.className = 'connection-status online';
+        statusBar.style.display = 'block';
+        
+        // Remove after 3 seconds without reloading
+        setTimeout(() => {
+            if (statusBar) {
+                statusBar.style.display = 'none';
+            }
+        }, 3000);
+        
+        // DO NOT reload the page - let the user continue what they were doing
+        console.log('Back online - no automatic reload');
+    }
+}
+
+// Simple toast notification function
+function showToast(message, type = 'success') {
+    const existingToast = document.querySelector('.toast');
+    if (existingToast) existingToast.remove();
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+    toast.innerHTML = `<i class="fas ${type === 'success' ? 'fa-check-circle' : 'fa-info-circle'}"></i><span>${message}</span>`;
+    toast.style.cssText = `
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        background: white;
+        padding: 12px 20px;
+        border-radius: 12px;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        z-index: 10000;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-family: 'Inter', sans-serif;
+        font-size: 14px;
+        border-left: 4px solid ${type === 'success' ? '#2e7d32' : '#0541c6'};
+    `;
+    document.body.appendChild(toast);
+    setTimeout(() => toast.remove(), 3000);
+}
+
+// Set initial connection status without flash
+document.addEventListener('DOMContentLoaded', () => {
+    // Don't show online status on initial load, only show if offline
+    if (!navigator.onLine) {
+        updateConnectionStatus();
+    }
+});
+
+// Listen for online/offline events without page reload
+window.addEventListener('online', () => {
+    console.log('Browser detected online');
+    updateConnectionStatus();
+    // Optionally refresh data but not the whole page
+    if (typeof refreshDashboardData === 'function') {
+        refreshDashboardData();
+    }
+});
+window.addEventListener('offline', updateConnectionStatus);
+</script>
+-->
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

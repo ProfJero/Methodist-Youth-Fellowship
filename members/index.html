@@ -1,0 +1,1114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Methodist Youth Fellowship | Member Registration</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="icon" type="img/png" href="myf.png">
+    
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        :root {
+            --gold: #e0a526;
+            --gold-dark: #c18f1f;
+            --blue: #006db6;
+            --red: #c41e3a;
+            --dark: #1a1a2e;
+            --gray: #6c757d;
+            --border: #e9ecef;
+            --shadow: 0 4px 6px rgba(0,0,0,0.07);
+            --shadow-lg: 0 10px 25px -5px rgba(0,0,0,0.1);
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, #fff9f0 0%, #fff5e6 100%);
+            min-height: 100vh;
+        }
+        .nav-bar {
+            background: white;
+            box-shadow: var(--shadow);
+            padding: 1rem 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 1rem;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+        .logo { display: flex; align-items: center; gap: 0.75rem; }
+        .logo img { border-radius: 50%; }
+        .logo h1 { font-size: 1.25rem; color: var(--dark); }
+        .logo p { font-size: 0.7rem; color: var(--gray); }
+        .nav-links { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
+        .nav-link {
+            color: var(--gray);
+            text-decoration: none;
+            padding: 0.5rem 1rem;
+            border-radius: 8px;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        .nav-link:hover { background: rgba(224,165,38,0.1); color: var(--gold); }
+        .nav-link.active { background: var(--gold); color: var(--dark); }
+        .user-menu {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            padding-left: 1rem;
+            border-left: 1px solid var(--border);
+        }
+        .user-name {
+            font-size: 0.875rem;
+            font-weight: 500;
+            color: var(--dark);
+            cursor: pointer;
+        }
+        .user-name:hover { color: var(--gold); }
+        .logout-link {
+            color: var(--red);
+            cursor: pointer;
+        }
+        .logout-link:hover { background: rgba(196,30,58,0.1); color: var(--red); }
+        .container { max-width: 800px; margin: 2rem auto; padding: 0 1rem; }
+        .form-card {
+            background: white;
+            border-radius: 24px;
+            box-shadow: var(--shadow-lg);
+            overflow: hidden;
+            animation: fadeInUp 0.4s ease-out;
+        }
+        .form-header {
+            background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);
+            padding: 2rem;
+            text-align: center;
+            color: var(--dark);
+        }
+        .form-header i { font-size: 3rem; margin-bottom: 0.5rem; }
+        .form-header h2 { font-size: 1.5rem; margin-bottom: 0.25rem; }
+        .form-header p { opacity: 0.9; font-size: 0.9rem; }
+        .edit-mode-header { background: linear-gradient(135deg, var(--blue) 0%, #00549e 100%); color: white; }
+        .form-body { padding: 2rem; }
+        .form-group { margin-bottom: 1.5rem; }
+        .form-group label {
+            display: block;
+            font-size: 0.75rem;
+            font-weight: 600;
+            margin-bottom: 0.5rem;
+            color: var(--gray);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .form-group label.required::after { content: '*'; color: var(--red); margin-left: 0.25rem; }
+        .form-group input, .form-group select, .form-group textarea {
+            width: 100%;
+            padding: 0.875rem;
+            border: 2px solid var(--border);
+            border-radius: 12px;
+            font-size: 0.875rem;
+            font-family: inherit;
+            transition: all 0.2s;
+            background: white;
+        }
+        .form-group input:focus, .form-group select:focus, .form-group textarea:focus {
+            outline: none;
+            border-color: var(--gold);
+            box-shadow: 0 0 0 3px rgba(224,165,38,0.1);
+        }
+        .form-group input.error, .form-group select.error {
+            border-color: var(--red);
+        }
+        .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+        .btn-submit {
+            width: 100%;
+            background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);
+            color: var(--dark);
+            border: none;
+            padding: 1rem;
+            border-radius: 12px;
+            font-weight: 600;
+            font-size: 1rem;
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+        }
+        .btn-submit:hover:not(:disabled) { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
+        .btn-submit:disabled { opacity: 0.6; cursor: not-allowed; }
+        .btn-secondary {
+            background: #f8f9fa;
+            color: var(--gray);
+            border: 2px solid var(--border);
+            padding: 0.75rem 1.5rem;
+            border-radius: 10px;
+            cursor: pointer;
+            font-weight: 500;
+            transition: all 0.2s;
+        }
+        .btn-secondary:hover { background: #e9ecef; }
+        .info-badge {
+            display: inline-block;
+            padding: 0.25rem 0.75rem;
+            background: rgba(224,165,38,0.15);
+            border-radius: 20px;
+            font-size: 0.75rem;
+            color: var(--gold-dark);
+            margin-bottom: 1rem;
+        }
+        .pending-badge {
+            background: #fff3e0;
+            color: #e65100;
+            padding: 0.75rem 1rem;
+            border-radius: 12px;
+            text-align: center;
+            margin-bottom: 1.5rem;
+            border-left: 4px solid #e65100;
+        }
+        .rejected-badge {
+            background: #ffebee;
+            color: #c62828;
+            padding: 0.75rem 1rem;
+            border-radius: 12px;
+            text-align: center;
+            margin-bottom: 1.5rem;
+            border-left: 4px solid #c62828;
+        }
+        .approved-badge {
+            background: #e8f5e9;
+            color: #2e7d32;
+            padding: 0.75rem 1rem;
+            border-radius: 12px;
+            text-align: center;
+            margin-bottom: 1.5rem;
+            border-left: 4px solid #2e7d32;
+        }
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0,0,0,0.5);
+            backdrop-filter: blur(4px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+            padding: 1rem;
+        }
+        .modal-container {
+            background: white;
+            border-radius: 24px;
+            max-width: 450px;
+            width: 100%;
+            padding: 2rem;
+            text-align: center;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+        .modal-container input {
+            width: 100%;
+            padding: 0.75rem;
+            border: 2px solid var(--border);
+            border-radius: 10px;
+            margin: 0.5rem 0;
+        }
+        .modal-container .btn-submit {
+            margin-top: 0.5rem;
+        }
+        .loading-spinner { text-align: center; padding: 3rem; color: var(--gray); }
+        .loading-spinner i { font-size: 2rem; margin-bottom: 1rem; }
+        .toast {
+            position: fixed;
+            bottom: 1rem;
+            right: 1rem;
+            padding: 0.75rem 1.25rem;
+            border-radius: 12px;
+            background: white;
+            box-shadow: var(--shadow-lg);
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            z-index: 1100;
+            animation: slideInRight 0.3s ease;
+            max-width: 400px;
+        }
+        .toast-success { border-left: 4px solid #2e7d32; }
+        .toast-success i { color: #2e7d32; }
+        .toast-error { border-left: 4px solid var(--red); }
+        .toast-error i { color: var(--red); }
+        .toast-warning { border-left: 4px solid var(--gold); }
+        .toast-warning i { color: var(--gold); }
+        .toast-info { border-left: 4px solid var(--blue); }
+        .toast-info i { color: var(--blue); }
+        .welcome-banner {
+            background: linear-gradient(135deg, #e8f5e9 0%, #c8e6c9 100%);
+            border-radius: 16px;
+            padding: 1rem;
+            margin-bottom: 1.5rem;
+            text-align: center;
+            border-left: 4px solid #2e7d32;
+        }
+        .welcome-banner i { color: #2e7d32; margin-right: 0.5rem; }
+        .welcome-banner p { margin: 0; color: #1b5e20; }
+        
+        /* PIN Input Styles */
+        .pin-input-group {
+            display: flex;
+            gap: 0.75rem;
+            justify-content: center;
+            margin: 0.5rem 0;
+        }
+        .pin-input {
+            width: 60px;
+            height: 65px;
+            text-align: center;
+            font-size: 1.5rem;
+            font-weight: 600;
+            border: 2px solid var(--border);
+            border-radius: 12px;
+            background: white;
+            transition: all 0.2s;
+        }
+        .pin-input:focus {
+            border-color: var(--gold);
+            outline: none;
+            box-shadow: 0 0 0 3px rgba(224,165,38,0.1);
+        }
+        .pin-input.error {
+            border-color: var(--red);
+            animation: shake 0.3s ease;
+        }
+        .pin-hint {
+            font-size: 0.7rem;
+            color: var(--gray);
+            text-align: center;
+            margin-top: 0.25rem;
+        }
+        .pin-hint i { margin-right: 0.25rem; }
+        
+        .keep-credentials-notice {
+            background: #e8f5e9;
+            border-left: 4px solid #2e7d32;
+            padding: 0.75rem 1rem;
+            border-radius: 8px;
+            margin: 1rem 0;
+            font-size: 0.8rem;
+            color: #1b5e20;
+            text-align: left;
+        }
+        .keep-credentials-notice i { margin-right: 0.5rem; }
+        
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-5px); }
+            75% { transform: translateX(5px); }
+        }
+        @keyframes fadeInUp {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes slideInRight {
+            from { opacity: 0; transform: translateX(100px); }
+            to { opacity: 1; transform: translateX(0); }
+        }
+        
+        @media (max-width: 640px) {
+            .nav-bar { padding: 1rem; flex-direction: column; text-align: center; }
+            .form-row { grid-template-columns: 1fr; }
+            .form-body { padding: 1.5rem; }
+            .user-menu { border-left: none; padding-left: 0; margin-top: 0.5rem; }
+            .pin-input { width: 50px; height: 55px; font-size: 1.25rem; }
+            .pin-input-group { gap: 0.5rem; }
+            .toast { right: 0.5rem; left: 0.5rem; max-width: none; }
+        }
+    </style>
+</head>
+<body>
+    <nav class="nav-bar">
+        <div class="logo">
+            <img src="myf.png" alt="Methodist Youth Fellowship Logo" width="40px">
+            <div><h1>Methodist Youth Fellowship</h1><p>Asamankese Circuit</p></div>
+        </div>
+        <div class="nav-links" id="navLinks">
+            <a href="index.html" class="nav-link active">Register</a>
+            <a href="login.html" class="nav-link">Login</a>
+            <a href="directory.html" class="nav-link">Community</a>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div id="welcomeMessage" style="display: none;"></div>
+        <div id="formContainer">
+            <div class="loading-spinner"><i class="fas fa-spinner fa-pulse"></i><p>Loading registration form...</p></div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getFirestore, collection, addDoc, getDocs, query, where, doc, updateDoc, getDoc, orderBy } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getAuth, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyBg1zkYh-9n2-xRVUqDxSBigYct6NJNbIM",
+            authDomain: "methodist-youth-fellowship.firebaseapp.com",
+            projectId: "methodist-youth-fellowship",
+            storageBucket: "methodist-youth-fellowship.firebasestorage.app",
+            messagingSenderId: "229227093608",
+            appId: "1:229227093608:web:353cef3049184ad295a5dd",
+            measurementId: "G-356NM4HCBZ"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+
+        let branchesList = [];
+        let customFields = [];
+        let isEditMode = false;
+        let editMemberId = null;
+        let editMemberData = null;
+        let currentLoggedInMember = null;
+
+        function showToast(message, type = 'success') {
+            const existingToast = document.querySelector('.toast');
+            if (existingToast) existingToast.remove();
+            const toast = document.createElement('div');
+            toast.className = `toast toast-${type}`;
+            const iconMap = {
+                success: 'fa-check-circle',
+                error: 'fa-exclamation-circle',
+                warning: 'fa-exclamation-triangle',
+                info: 'fa-info-circle'
+            };
+            toast.innerHTML = `<i class="fas ${iconMap[type] || iconMap.success}"></i><span>${message}</span>`;
+            document.body.appendChild(toast);
+            setTimeout(() => toast.remove(), 4000);
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str).replace(/[&<>]/g, function(m) {
+                if (m === '&') return '&amp;';
+                if (m === '<') return '&lt;';
+                if (m === '>') return '&gt;';
+                return m;
+            });
+        }
+
+        function checkLocalLogin() {
+            const memberId = localStorage.getItem('mcg_member_id');
+            const memberName = localStorage.getItem('mcg_member_name');
+            const memberPhone = localStorage.getItem('mcg_member_phone');
+            const loggedIn = localStorage.getItem('mcg_logged_in') === 'true';
+            if (loggedIn && memberId) {
+                return { loggedIn: true, memberId, memberName, memberPhone };
+            }
+            return { loggedIn: false };
+        }
+
+        async function loadCurrentMember() {
+            const localLogin = checkLocalLogin();
+            if (!localLogin.loggedIn || !localLogin.memberId) return null;
+            try {
+                const memberDoc = await getDoc(doc(db, "members", localLogin.memberId));
+                if (memberDoc.exists()) {
+                    currentLoggedInMember = { id: memberDoc.id, ...memberDoc.data() };
+                    return currentLoggedInMember;
+                }
+                return null;
+            } catch (error) {
+                console.error("Error loading current member:", error);
+                return null;
+            }
+        }
+
+        function updateNavigation() {
+            const navLinks = document.getElementById('navLinks');
+            const localLogin = checkLocalLogin();
+            
+            if (localLogin.loggedIn && localLogin.memberName) {
+                navLinks.innerHTML = `
+                    <a href="index.html" class="nav-link active">My Profile</a>
+                    <a href="directory.html" class="nav-link">Community</a>
+                    <div class="user-menu">
+                        <span class="user-name"><i class="fas fa-user-circle"></i> ${escapeHtml(localLogin.memberName)}</span>
+                        <a href="#" class="nav-link logout-link" id="logoutBtn"><i class="fas fa-sign-out-alt"></i> Logout</a>
+                    </div>
+                `;
+                document.getElementById('logoutBtn')?.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    logout();
+                });
+            } else {
+                navLinks.innerHTML = `
+                    <a href="index.html" class="nav-link active">Register</a>
+                    <a href="login.html" class="nav-link">Login</a>
+                    <a href="directory.html" class="nav-link">Community</a>
+                `;
+            }
+        }
+
+        async function logout() {
+            try {
+                await auth.signOut();
+                localStorage.removeItem('mcg_logged_in');
+                localStorage.removeItem('mcg_member_id');
+                localStorage.removeItem('mcg_member_name');
+                localStorage.removeItem('mcg_member_phone');
+                currentLoggedInMember = null;
+                isEditMode = false;
+                editMemberId = null;
+                editMemberData = null;
+                updateNavigation();
+                await renderRegistrationForm();
+                showToast("Logged out successfully", 'success');
+            } catch (error) {
+                console.error("Logout error:", error);
+                showToast("Error logging out", 'error');
+            }
+        }
+
+        // PIN Input Setup
+        function setupPinInputs(pinIds) {
+            pinIds.forEach((id, index) => {
+                const input = document.getElementById(id);
+                if (!input) return;
+                
+                input.addEventListener('input', (e) => {
+                    e.target.value = e.target.value.replace(/\D/g, '');
+                    if (e.target.value.length === 1 && index < pinIds.length - 1) {
+                        const next = document.getElementById(pinIds[index + 1]);
+                        if (next) next.focus();
+                    }
+                });
+                
+                input.addEventListener('keydown', (e) => {
+                    if (e.key === 'Backspace' && !e.target.value && index > 0) {
+                        const prev = document.getElementById(pinIds[index - 1]);
+                        if (prev) prev.focus();
+                    }
+                    if (e.key === 'ArrowRight' && index < pinIds.length - 1) {
+                        const next = document.getElementById(pinIds[index + 1]);
+                        if (next) next.focus();
+                        e.preventDefault();
+                    }
+                    if (e.key === 'ArrowLeft' && index > 0) {
+                        const prev = document.getElementById(pinIds[index - 1]);
+                        if (prev) prev.focus();
+                        e.preventDefault();
+                    }
+                });
+                
+                input.addEventListener('paste', (e) => {
+                    e.preventDefault();
+                    const paste = (e.clipboardData || window.clipboardData).getData('text');
+                    const digits = paste.replace(/\D/g, '').slice(0, pinIds.length);
+                    digits.split('').forEach((digit, i) => {
+                        if (i < pinIds.length) {
+                            const field = document.getElementById(pinIds[i]);
+                            if (field) field.value = digit;
+                        }
+                    });
+                    const nextEmpty = pinIds.find(id => !document.getElementById(id).value);
+                    if (nextEmpty) {
+                        document.getElementById(nextEmpty).focus();
+                    } else {
+                        const last = document.getElementById(pinIds[pinIds.length - 1]);
+                        if (last) last.focus();
+                    }
+                });
+            });
+        }
+
+        function getPinValue(pinIds) {
+            return pinIds.map(id => document.getElementById(id)?.value || '').join('');
+        }
+
+        function clearPinInputs(pinIds) {
+            pinIds.forEach(id => {
+                const input = document.getElementById(id);
+                if (input) input.value = '';
+            });
+            if (pinIds.length > 0) {
+                const first = document.getElementById(pinIds[0]);
+                if (first) first.focus();
+            }
+        }
+
+        function validatePin(pin) {
+            return pin.length === 4 && /^\d{4}$/.test(pin);
+        }
+
+        async function loadBranches() {
+            try {
+                const snap = await getDocs(collection(db, "branches"));
+                branchesList = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                return true;
+            } catch (error) {
+                console.error("Error loading branches:", error);
+                return false;
+            }
+        }
+
+        async function loadCustomFields() {
+            try {
+                const settingsRef = doc(db, "settings", "customFields");
+                const settingsDoc = await getDoc(settingsRef);
+                if (settingsDoc.exists()) {
+                    customFields = settingsDoc.data().fields || [];
+                } else {
+                    customFields = [
+                        { label: "Home District", key: "home_district", type: "text" },
+                        { label: "Birthday", key: "birthday", type: "date" },
+                        { label: "Skills and Talents", key: "skills_talents", type: "text" }
+                    ];
+                }
+            } catch (error) {
+                console.error("Error loading custom fields:", error);
+                customFields = [
+                    { label: "Home District", key: "home_district", type: "text" },
+                    { label: "Birthday", key: "birthday", type: "date" },
+                    { label: "Skills and Talents", key: "skills_talents", type: "text" }
+                ];
+            }
+        }
+
+        async function checkIfMemberExists(email, phone, excludeId = null) {
+            try {
+                if (email && email.trim()) {
+                    const emailQuery = query(collection(db, "members"), where("email", "==", email.trim()));
+                    const emailSnap = await getDocs(emailQuery);
+                    if (!emailSnap.empty && (!excludeId || emailSnap.docs[0].id !== excludeId)) {
+                        return { exists: true, type: 'email', value: email };
+                    }
+                }
+                if (phone && phone.trim()) {
+                    const phoneQuery = query(collection(db, "members"), where("contact", "==", phone.trim()));
+                    const phoneSnap = await getDocs(phoneQuery);
+                    if (!phoneSnap.empty && (!excludeId || phoneSnap.docs[0].id !== excludeId)) {
+                        return { exists: true, type: 'phone', value: phone };
+                    }
+                }
+                return { exists: false };
+            } catch (error) {
+                console.error("Error checking duplicates:", error);
+                return { exists: false };
+            }
+        }
+
+        async function findMemberByIdentifier(identifier) {
+            try {
+                let memberQuery;
+                if (identifier.includes('@')) {
+                    memberQuery = query(collection(db, "members"), where("email", "==", identifier.trim()));
+                } else {
+                    memberQuery = query(collection(db, "members"), where("contact", "==", identifier.trim()));
+                }
+                const snap = await getDocs(memberQuery);
+                if (!snap.empty) return { id: snap.docs[0].id, ...snap.docs[0].data() };
+                return null;
+            } catch (error) {
+                console.error("Error finding member:", error);
+                return null;
+            }
+        }
+
+        function showRegistrationSuccessModal(memberId, memberName) {
+            const modal = document.createElement('div');
+            modal.className = 'modal-overlay';
+            modal.innerHTML = `
+                <div class="modal-container">
+                    <i class="fas fa-check-circle" style="font-size: 3rem; color: #2e7d32; margin-bottom: 1rem;"></i>
+                    <h3>Registration Successful!</h3>
+                    <p>Thank you for registering, <strong>${escapeHtml(memberName)}</strong>!</p>
+                    <div style="background: #fff3e0; padding: 1rem; border-radius: 12px; margin: 1rem 0;">
+                        <i class="fas fa-hourglass-half" style="color: #e65100;"></i>
+                        <p style="margin-top: 0.5rem;"><strong>Pending Admin Approval</strong></p>
+                        <p style="font-size: 0.875rem;">Your registration is waiting for admin approval.</p>
+                        <p style="font-size: 0.875rem; margin-top: 0.5rem;">You'll be notified once approved.</p>
+                    </div>
+                    <div style="background: #e8f5e9; padding: 0.75rem; border-radius: 8px; margin: 0.5rem 0;">
+                        <p style="font-size: 0.8rem; color: #2e7d32;">
+                            <i class="fas fa-key"></i> <strong>Keep your PIN safe!</strong> You'll use it to login.
+                        </p>
+                    </div>
+                    <button id="closeModalBtn" class="btn-submit" style="margin-top: 1rem;">OK, Got it</button>
+                </div>
+            `;
+            document.body.appendChild(modal);
+            
+            document.getElementById('closeModalBtn').onclick = () => {
+                modal.remove();
+                const form = document.getElementById('registrationForm');
+                if (form) form.reset();
+                clearPinInputs(['pin1', 'pin2', 'pin3', 'pin4']);
+                clearPinInputs(['cpin1', 'cpin2', 'cpin3', 'cpin4']);
+                showToast("Registration submitted! You'll be notified when approved.", 'success');
+                // Redirect to login page after a moment
+                setTimeout(() => {
+                    window.location.href = 'login.html';
+                }, 3000);
+            };
+        }
+
+        function showEditModal() {
+            const modal = document.createElement('div');
+            modal.className = 'modal-overlay';
+            modal.innerHTML = `
+                <div class="modal-container">
+                    <i class="fas fa-edit" style="color: var(--gold); font-size: 3rem; margin-bottom: 1rem;"></i>
+                    <h3>Edit Your Details</h3>
+                    <p style="margin-bottom: 1rem; color: var(--gray);">Enter your registered email or phone number:</p>
+                    <input type="text" id="editIdentifier" placeholder="Email or Phone Number">
+                    <button id="confirmEditBtn" class="btn-submit">Continue</button>
+                    <button id="cancelEditBtn" class="btn-secondary" style="margin-top: 0.5rem; width: 100%;">Cancel</button>
+                </div>
+            `;
+            document.body.appendChild(modal);
+            
+            document.getElementById('confirmEditBtn').onclick = async () => {
+                const identifier = document.getElementById('editIdentifier').value.trim();
+                if (!identifier) { 
+                    showToast("Please enter email or phone number", 'error'); 
+                    return; 
+                }
+                modal.remove();
+                const member = await findMemberByIdentifier(identifier);
+                if (member) {
+                    isEditMode = true;
+                    editMemberId = member.id;
+                    editMemberData = member;
+                    showToast("Member found! You can now edit your details.", 'success');
+                    renderRegistrationForm();
+                } else {
+                    showToast("No member found. Please register as a new member.", 'error');
+                    renderRegistrationForm();
+                }
+            };
+            document.getElementById('cancelEditBtn').onclick = () => modal.remove();
+        }
+
+        async function renderRegistrationForm() {
+            const container = document.getElementById('formContainer');
+            if (!container) return;
+            
+            try {
+                await loadBranches();
+                await loadCustomFields();
+            } catch (error) {
+                console.error("Error loading data:", error);
+            }
+            
+            const customFieldsHtml = customFields.map(field => `
+                <div class="form-group">
+                    <label>${escapeHtml(field.label)}</label>
+                    <input type="${field.type}" id="custom_${field.key}" value="${escapeHtml(editMemberData?.[field.key] || '')}" placeholder="Enter ${escapeHtml(field.label)}">
+                </div>
+            `).join('');
+            
+            const branchesHtml = branchesList.length ? 
+                branchesList.map(b => `<option value="${b.id}" ${editMemberData?.branchId === b.id ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('') :
+                '<option value="">No branches available</option>';
+            
+            const isLoggedIn = checkLocalLogin().loggedIn;
+            const isPending = currentLoggedInMember?.approvalStatus === 'pending';
+            const isRejected = currentLoggedInMember?.approvalStatus === 'rejected';
+            
+            const formTitle = isEditMode ? 'Edit Your Membership Details' : (isLoggedIn ? 'Your Profile' : 'Youth Fellowship Registration');
+            const headerIcon = isEditMode ? 'fa-edit' : (isLoggedIn ? 'fa-user-circle' : 'fa-user-plus');
+            const submitText = isEditMode ? 'Update My Details' : (isLoggedIn ? 'Update Profile' : 'Register Now');
+            const submitIcon = isEditMode ? 'fa-save' : (isLoggedIn ? 'fa-user-edit' : 'fa-paper-plane');
+            
+            let statusMessageHtml = '';
+            if (isLoggedIn && isPending) {
+                statusMessageHtml = `<div class="pending-badge"><i class="fas fa-hourglass-half"></i> <strong>Pending Approval</strong> - Your account is awaiting admin approval.</div>`;
+            } else if (isLoggedIn && isRejected) {
+                statusMessageHtml = `<div class="rejected-badge"><i class="fas fa-times-circle"></i> <strong>Not Approved</strong> - ${currentLoggedInMember.rejectionReason ? `Reason: ${escapeHtml(currentLoggedInMember.rejectionReason)}` : 'Please contact the church administration.'}</div>`;
+            } else if (isLoggedIn && currentLoggedInMember?.approvalStatus === 'approved') {
+                statusMessageHtml = `<div class="approved-badge"><i class="fas fa-check-circle"></i> <strong>Approved Member</strong> - Welcome to the fellowship!</div>`;
+            }
+            
+            // Show PIN fields only for new registration (not logged in, not edit mode)
+            const showPinFields = !isLoggedIn && !isEditMode;
+            
+            container.innerHTML = `
+                <div class="form-card">
+                    <div class="form-header ${isEditMode ? 'edit-mode-header' : ''}">
+                        <i class="fas ${headerIcon}"></i>
+                        <h2>${formTitle}</h2>
+                        ${showPinFields ? '<p>Create your 4-digit PIN for secure login</p>' : ''}
+                        ${!isLoggedIn && !isEditMode ? '<p style="font-size: 0.8rem; opacity: 0.8;">Join the Methodist Church Ghana Youth Fellowship, Asamankese</p>' : ''}
+                    </div>
+                    <div class="form-body">
+                        ${statusMessageHtml}
+                        
+                        ${showPinFields ? `
+                        <div class="keep-credentials-notice">
+                            <i class="fas fa-key"></i>
+                            <strong>Keep your PIN safe!</strong> You'll use this 4-digit PIN to login after approval.
+                            <br><span style="font-size: 0.7rem;">Store it securely - you can't recover it without admin help.</span>
+                        </div>
+                        ` : ''}
+                        
+                        <form id="registrationForm">
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label class="required">Full Name</label>
+                                    <input type="text" id="fullName" value="${escapeHtml(editMemberData?.fullName || '')}" placeholder="Enter your full name" required>
+                                </div>
+                                <div class="form-group">
+                                    <label class="required">Phone / WhatsApp</label>
+                                    <input type="tel" id="contact" value="${escapeHtml(editMemberData?.contact || '')}" placeholder="e.g., 0244123456" required>
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label>Email Address</label>
+                                    <input type="email" id="email" value="${escapeHtml(editMemberData?.email || '')}" placeholder="Enter your email address">
+                                </div>
+                                <div class="form-group">
+                                    <label>Occupation</label>
+                                    <input type="text" id="occupation" value="${escapeHtml(editMemberData?.occupation || '')}" placeholder="Your occupation">
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label class="required">Membership Type</label>
+                                    <select id="type" required>
+                                        <option value="regular" ${editMemberData?.type === 'regular' ? 'selected' : ''}>Regular Member</option>
+                                        <option value="distant" ${editMemberData?.type === 'distant' ? 'selected' : ''}>Distant Member</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label class="required">Branch</label>
+                                    <select id="branchId" required>
+                                        <option value="">Select a branch</option>
+                                        ${branchesHtml}
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label>Home Address</label>
+                                <textarea id="address" rows="2" placeholder="Your home address">${escapeHtml(editMemberData?.address || '')}</textarea>
+                            </div>
+                            
+                            ${showPinFields ? `
+                            <div style="border-top: 2px solid var(--gold); margin: 1.5rem 0; padding-top: 1.5rem;">
+                                <h4 style="margin-bottom: 1rem; color: var(--gold);"><i class="fas fa-lock"></i> Set Your Login PIN</h4>
+                                <div class="form-group">
+                                    <label class="required">Create 4-Digit PIN</label>
+                                    <div class="pin-input-group">
+                                        <input type="password" maxlength="1" class="pin-input" id="pin1" pattern="[0-9]" inputmode="numeric" autocomplete="off">
+                                        <input type="password" maxlength="1" class="pin-input" id="pin2" pattern="[0-9]" inputmode="numeric" autocomplete="off">
+                                        <input type="password" maxlength="1" class="pin-input" id="pin3" pattern="[0-9]" inputmode="numeric" autocomplete="off">
+                                        <input type="password" maxlength="1" class="pin-input" id="pin4" pattern="[0-9]" inputmode="numeric" autocomplete="off">
+                                    </div>
+                                    <div class="pin-hint"><i class="fas fa-info-circle"></i> Enter a 4-digit number (e.g., 1234)</div>
+                                </div>
+                                <div class="form-group" style="margin-top: 1rem;">
+                                    <label class="required">Confirm PIN</label>
+                                    <div class="pin-input-group">
+                                        <input type="password" maxlength="1" class="pin-input" id="cpin1" pattern="[0-9]" inputmode="numeric" autocomplete="off">
+                                        <input type="password" maxlength="1" class="pin-input" id="cpin2" pattern="[0-9]" inputmode="numeric" autocomplete="off">
+                                        <input type="password" maxlength="1" class="pin-input" id="cpin3" pattern="[0-9]" inputmode="numeric" autocomplete="off">
+                                        <input type="password" maxlength="1" class="pin-input" id="cpin4" pattern="[0-9]" inputmode="numeric" autocomplete="off">
+                                    </div>
+                                    <div class="pin-hint"><i class="fas fa-info-circle"></i> Re-enter your PIN to confirm</div>
+                                </div>
+                            </div>
+                            ` : ''}
+                            
+                            <div style="border-top: 1px solid var(--border); margin: 1rem 0; padding-top: 1rem;">
+                                <h4 style="margin-bottom: 1rem; color: var(--gold);"><i class="fas fa-layer-group"></i> Additional Information</h4>
+                                ${customFieldsHtml}
+                            </div>
+                            
+                            <div class="info-badge"><i class="fas fa-info-circle"></i> ${showPinFields ? 'Registration requires admin approval. You\'ll be notified when approved.' : 'Registration requires admin approval.'}</div>
+                            
+                            <button type="submit" class="btn-submit" id="submitBtn">
+                                <i class="fas ${submitIcon}"></i> ${submitText}
+                            </button>
+                            
+                            ${isEditMode ? `
+                            <button type="button" id="cancelEditBtn" class="btn-secondary" style="width: 100%; margin-top: 1rem;">
+                                <i class="fas fa-times"></i> Cancel Edit
+                            </button>
+                            ` : ''}
+                            
+                            ${!isEditMode && !isLoggedIn ? `
+                            <button type="button" id="editExistingBtn" class="btn-secondary" style="width: 100%; margin-top: 1rem;">
+                                <i class="fas fa-edit"></i> Already a member? Edit My Details
+                            </button>
+                            ` : ''}
+                        </form>
+                    </div>
+                </div>
+            `;
+            
+            // Setup PIN inputs
+            if (showPinFields) {
+                setupPinInputs(['pin1', 'pin2', 'pin3', 'pin4']);
+                setupPinInputs(['cpin1', 'cpin2', 'cpin3', 'cpin4']);
+            }
+            
+            // Event listeners
+            document.getElementById('editExistingBtn')?.addEventListener('click', showEditModal);
+            
+            document.getElementById('cancelEditBtn')?.addEventListener('click', () => {
+                isEditMode = false;
+                editMemberId = null;
+                editMemberData = null;
+                renderRegistrationForm();
+                showToast("Edit mode cancelled", 'info');
+            });
+            
+            document.getElementById('registrationForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const submitBtn = document.getElementById('submitBtn');
+                const originalText = submitBtn.innerHTML;
+                submitBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Processing...';
+                submitBtn.disabled = true;
+                
+                try {
+                    // Get form values
+                    const fullName = document.getElementById('fullName').value.trim();
+                    const contact = document.getElementById('contact').value.trim();
+                    const email = document.getElementById('email').value.trim();
+                    const type = document.getElementById('type').value;
+                    const branchId = document.getElementById('branchId').value;
+                    const address = document.getElementById('address').value.trim();
+                    const occupation = document.getElementById('occupation').value.trim();
+                    
+                    // Validate required fields
+                    if (!fullName || !contact || !type || !branchId) {
+                        showToast("Please fill in all required fields", 'error');
+                        submitBtn.innerHTML = originalText;
+                        submitBtn.disabled = false;
+                        return;
+                    }
+                    
+                    // Validate PIN for new registrations
+                    let pin = '';
+                    if (showPinFields) {
+                        const pinValue = getPinValue(['pin1', 'pin2', 'pin3', 'pin4']);
+                        const confirmPinValue = getPinValue(['cpin1', 'cpin2', 'cpin3', 'cpin4']);
+                        
+                        if (!validatePin(pinValue)) {
+                            showToast("Please enter a valid 4-digit PIN (numbers only)", 'error');
+                            ['pin1', 'pin2', 'pin3', 'pin4'].forEach(id => {
+                                document.getElementById(id).classList.add('error');
+                            });
+                            setTimeout(() => {
+                                ['pin1', 'pin2', 'pin3', 'pin4'].forEach(id => {
+                                    document.getElementById(id).classList.remove('error');
+                                });
+                            }, 1000);
+                            submitBtn.innerHTML = originalText;
+                            submitBtn.disabled = false;
+                            return;
+                        }
+                        
+                        if (pinValue !== confirmPinValue) {
+                            showToast("PINs do not match. Please re-enter.", 'error');
+                            ['cpin1', 'cpin2', 'cpin3', 'cpin4'].forEach(id => {
+                                document.getElementById(id).classList.add('error');
+                            });
+                            setTimeout(() => {
+                                ['cpin1', 'cpin2', 'cpin3', 'cpin4'].forEach(id => {
+                                    document.getElementById(id).classList.remove('error');
+                                });
+                            }, 1000);
+                            submitBtn.innerHTML = originalText;
+                            submitBtn.disabled = false;
+                            return;
+                        }
+                        pin = pinValue;
+                    }
+                    
+                    // Get selected branch
+                    const selectedBranch = branchesList.find(b => b.id === branchId);
+                    if (!selectedBranch) {
+                        showToast("Please select a valid branch", 'error');
+                        submitBtn.innerHTML = originalText;
+                        submitBtn.disabled = false;
+                        return;
+                    }
+                    
+                    // Build member data
+                    const memberData = {
+                        fullName,
+                        contact,
+                        email: email || '',
+                        occupation: occupation || '',
+                        type,
+                        branchId,
+                        branchName: selectedBranch.name,
+                        address: address || '',
+                        paymentStatus: false,
+                        feeAmount: 10,
+                        approvalStatus: 'pending',
+                        approvedAt: null,
+                        approvedBy: null,
+                        updatedAt: new Date().toISOString()
+                    };
+                    
+                    // Add custom fields
+                    customFields.forEach(field => {
+                        const val = document.getElementById(`custom_${field.key}`)?.value;
+                        if (val) memberData[field.key] = val;
+                    });
+                    
+                    // Check duplicates (for new registrations)
+                    if (!isEditMode && !currentLoggedInMember) {
+                        const duplicateCheck = await checkIfMemberExists(email, contact);
+                        if (duplicateCheck.exists) {
+                            showToast(`⚠️ A member already exists with this ${duplicateCheck.type}.`, 'warning');
+                            submitBtn.innerHTML = originalText;
+                            submitBtn.disabled = false;
+                            return;
+                        }
+                    }
+                    
+                    // Handle edit mode
+                    if (isEditMode && editMemberId) {
+                        await updateDoc(doc(db, "members", editMemberId), memberData);
+                        showToast("Your details have been updated successfully!", 'success');
+                        isEditMode = false;
+                        editMemberId = null;
+                        editMemberData = null;
+                        await loadCurrentMember();
+                        updateNavigation();
+                        await renderRegistrationForm();
+                        submitBtn.innerHTML = originalText;
+                        submitBtn.disabled = false;
+                        return;
+                    }
+                    
+                    // Handle logged-in user profile update
+                    if (currentLoggedInMember) {
+                        await updateDoc(doc(db, "members", currentLoggedInMember.id), memberData);
+                        localStorage.setItem('mcg_member_name', fullName);
+                        localStorage.setItem('mcg_member_phone', contact);
+                        showToast("Your profile has been updated successfully!", 'success');
+                        await loadCurrentMember();
+                        updateNavigation();
+                        await renderRegistrationForm();
+                        submitBtn.innerHTML = originalText;
+                        submitBtn.disabled = false;
+                        return;
+                    }
+                    
+                    // New registration
+                    memberData.createdAt = new Date().toISOString();
+                    memberData.pin = pin; // Store PIN
+                    
+                    const docRef = await addDoc(collection(db, "members"), memberData);
+                    
+                    // Create notification for admin
+                    try {
+                        await addDoc(collection(db, "notifications"), {
+                            title: "New Member Registration",
+                            message: `${fullName} has registered and is awaiting approval.`,
+                            memberId: docRef.id,
+                            type: 'approval_needed',
+                            read: false,
+                            createdAt: new Date().toISOString()
+                        });
+                    } catch (notifError) {
+                        console.error("Could not create notification:", notifError);
+                    }
+                    
+                    showRegistrationSuccessModal(docRef.id, fullName);
+                    submitBtn.innerHTML = originalText;
+                    submitBtn.disabled = false;
+                    
+                } catch (error) {
+                    console.error("Submission error:", error);
+                    showToast("Error: " + (error.message || "Please try again"), 'error');
+                    submitBtn.innerHTML = originalText;
+                    submitBtn.disabled = false;
+                }
+            });
+        }
+
+        async function autoLoadLoggedInProfile() {
+            const loggedInMember = await loadCurrentMember();
+            if (loggedInMember) {
+                isEditMode = true;
+                editMemberId = loggedInMember.id;
+                editMemberData = loggedInMember;
+                
+                const welcomeDiv = document.getElementById('welcomeMessage');
+                welcomeDiv.style.display = 'block';
+                if (loggedInMember.approvalStatus === 'pending') {
+                    welcomeDiv.innerHTML = `
+                        <div class="pending-badge">
+                            <i class="fas fa-hourglass-half"></i>
+                            <p><strong>Pending Approval</strong><br>Your registration is awaiting admin approval.</p>
+                        </div>
+                    `;
+                } else if (loggedInMember.approvalStatus === 'rejected') {
+                    welcomeDiv.innerHTML = `
+                        <div class="rejected-badge">
+                            <i class="fas fa-times-circle"></i>
+                            <p><strong>Registration Not Approved</strong><br>${loggedInMember.rejectionReason ? `Reason: ${escapeHtml(loggedInMember.rejectionReason)}` : 'Please contact the church administration.'}</p>
+                        </div>
+                    `;
+                } else {
+                    welcomeDiv.innerHTML = `
+                        <div class="welcome-banner">
+                            <i class="fas fa-hand-peace"></i>
+                            <p><strong>Welcome back, ${escapeHtml(loggedInMember.fullName)}!</strong> You're an approved member.</p>
+                        </div>
+                    `;
+                }
+                return true;
+            } else {
+                document.getElementById('welcomeMessage').style.display = 'none';
+                return false;
+            }
+        }
+
+        async function init() {
+            updateNavigation();
+            await loadBranches();
+            await loadCustomFields();
+            await autoLoadLoggedInProfile();
+            await renderRegistrationForm();
+            console.log("Registration form initialized successfully");
+        }
+        
+        // Handle page load errors
+        window.addEventListener('error', function(e) {
+            console.error("Page error:", e);
+            const container = document.getElementById('formContainer');
+            if (container) {
+                container.innerHTML = `
+                    <div class="form-card">
+                        <div class="form-header">
+                            <i class="fas fa-exclamation-triangle"></i>
+                            <h2>Loading Error</h2>
+                            <p>There was an error loading the registration form. Please refresh the page.</p>
+                        </div>
+                        <div class="form-body" style="text-align: center; padding: 2rem;">
+                            <button onclick="location.reload()" class="btn-submit" style="max-width: 300px; margin: 0 auto;">
+                                <i class="fas fa-sync-alt"></i> Refresh Page
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }
+        });
+        
+        init();
+    </script>
+</body>
+</html>

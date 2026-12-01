@@ -1,0 +1,1766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Methodist Youth Fellowship | Community Directory</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="icon" type="img/png" href="myf.png">
+    
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        :root {
+            --gold: #e0a526;
+            --gold-dark: #c18f1f;
+            --gold-light: #f5d68a;
+            --blue: #006db6;
+            --blue-dark: #00549e;
+            --red: #c41e3a;
+            --dark: #1a1a2e;
+            --gray: #6c757d;
+            --light-gray: #f8f9fa;
+            --border: #e9ecef;
+            --shadow: 0 4px 6px rgba(0,0,0,0.07);
+            --shadow-lg: 0 10px 25px -5px rgba(0,0,0,0.1);
+            --green: #25D366;
+            --whatsapp: #25D366;
+            --unread-badge: #c41e3a;
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, #fff9f0 0%, #fff5e6 100%);
+            min-height: 100vh;
+        }
+        .nav-bar {
+            background: white;
+            box-shadow: var(--shadow);
+            padding: 1rem 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 1rem;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+        .logo { display: flex; align-items: center; gap: 0.75rem; }
+        .logo img { border-radius: 50%; }
+        .logo h1 { font-size: 1.25rem; color: var(--dark); }
+        .logo p { font-size: 0.7rem; color: var(--gray); }
+        .nav-links { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
+        .nav-link {
+            color: var(--gray);
+            text-decoration: none;
+            padding: 0.5rem 1rem;
+            border-radius: 8px;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        .nav-link:hover { background: rgba(224,165,38,0.1); color: var(--gold); }
+        .nav-link.active { background: var(--gold); color: var(--dark); }
+        .user-menu {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            padding-left: 1rem;
+            border-left: 1px solid var(--border);
+        }
+        .user-name {
+            font-size: 0.875rem;
+            font-weight: 500;
+            color: var(--dark);
+            cursor: pointer;
+        }
+        .user-name:hover { color: var(--gold); }
+        .logout-link {
+            color: var(--red);
+            cursor: pointer;
+        }
+        .logout-link:hover { background: rgba(196,30,58,0.1); color: var(--red); }
+        .container { max-width: 1400px; margin: 0 auto; padding: 2rem; }
+        .hero-section {
+            background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);
+            border-radius: 24px;
+            padding: 3rem 2rem;
+            margin-bottom: 2rem;
+            text-align: center;
+            color: var(--dark);
+        }
+        .hero-section h1 { font-size: 2rem; margin-bottom: 0.5rem; }
+        .hero-section p { opacity: 0.9; max-width: 600px; margin: 0 auto; }
+        .hero-section .login-prompt {
+            margin-top: 1rem;
+            padding: 0.75rem 1.5rem;
+            background: rgba(255,255,255,0.2);
+            border-radius: 40px;
+            display: inline-block;
+            font-size: 0.875rem;
+        }
+        .hero-section .login-prompt a {
+            color: var(--dark);
+            font-weight: 600;
+            text-decoration: underline;
+        }
+        .hero-section .login-prompt a:hover { opacity: 0.8; }
+
+        /* ============ ANNOUNCEMENTS & DEVOTIONAL GRID ============ */
+        .content-grid {
+            display: grid;
+            grid-template-columns: 2fr 1fr;
+            gap: 1.5rem;
+            margin-bottom: 2rem;
+        }
+
+        /* Announcements Section */
+        .announcements-section {
+            background: white;
+            border-radius: 20px;
+            padding: 1.5rem;
+            box-shadow: var(--shadow);
+        }
+        .announcements-section .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+            padding-bottom: 0.75rem;
+            border-bottom: 2px solid var(--border);
+        }
+        .announcements-section .section-header h2 {
+            font-size: 1.1rem;
+            font-weight: 700;
+            color: var(--dark);
+        }
+        .announcements-section .section-header h2 i {
+            color: var(--gold);
+            margin-right: 0.5rem;
+        }
+        .announcement-badge {
+            background: var(--red);
+            color: white;
+            font-size: 0.65rem;
+            padding: 0.15rem 0.5rem;
+            border-radius: 20px;
+        }
+        .announcement-item {
+            padding: 1rem;
+            border-radius: 12px;
+            margin-bottom: 0.75rem;
+            background: var(--light-gray);
+            transition: all 0.2s;
+            border-left: 4px solid var(--gold);
+        }
+        .announcement-item:hover { background: #f0f0f0; }
+        .announcement-item.urgent { border-left-color: var(--red); background: #fff5f5; }
+        .announcement-item .announcement-title {
+            font-weight: 600;
+            color: var(--dark);
+            margin-bottom: 0.25rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .announcement-item .announcement-title .urgent-tag {
+            font-size: 0.6rem;
+            background: var(--red);
+            color: white;
+            padding: 0.1rem 0.5rem;
+            border-radius: 12px;
+            font-weight: 600;
+        }
+        .announcement-item .announcement-body {
+            font-size: 0.85rem;
+            color: var(--gray);
+            line-height: 1.5;
+        }
+        .announcement-item .announcement-meta {
+            font-size: 0.65rem;
+            color: var(--gray);
+            margin-top: 0.5rem;
+            display: flex;
+            gap: 1rem;
+        }
+        .announcement-item .announcement-meta i { margin-right: 0.25rem; }
+        .announcement-empty {
+            text-align: center;
+            padding: 2rem;
+            color: var(--gray);
+        }
+        .announcement-empty i { font-size: 2rem; margin-bottom: 0.5rem; opacity: 0.3; }
+
+        /* Devotional Section */
+        .devotional-section {
+            background: linear-gradient(145deg, #1a1a2e 0%, #2a2a3e 100%);
+            border-radius: 20px;
+            padding: 1.5rem;
+            box-shadow: var(--shadow-lg);
+            color: white;
+        }
+        .devotional-section .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+            padding-bottom: 0.75rem;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+        .devotional-section .section-header h2 {
+            font-size: 1.1rem;
+            font-weight: 700;
+        }
+        .devotional-section .section-header h2 i {
+            color: var(--gold);
+            margin-right: 0.5rem;
+        }
+        .devotional-date {
+            font-size: 0.7rem;
+            color: rgba(255,255,255,0.6);
+        }
+        .devotional-content {
+            padding: 0.5rem 0;
+        }
+        .devotional-verse {
+            font-style: italic;
+            font-size: 1.1rem;
+            line-height: 1.6;
+            color: var(--gold-light);
+            padding: 0.75rem;
+            background: rgba(255,255,255,0.05);
+            border-radius: 12px;
+            margin-bottom: 1rem;
+            border-left: 3px solid var(--gold);
+            padding-left: 1rem;
+        }
+        .devotional-verse .verse-ref {
+            display: block;
+            font-style: normal;
+            font-size: 0.8rem;
+            color: rgba(255,255,255,0.6);
+            margin-top: 0.25rem;
+        }
+        .devotional-message {
+            font-size: 0.9rem;
+            line-height: 1.6;
+            color: rgba(255,255,255,0.85);
+        }
+        .devotional-message p { margin-bottom: 0.75rem; }
+        .devotional-prayer {
+            margin-top: 1rem;
+            padding: 0.75rem;
+            background: rgba(255,255,255,0.05);
+            border-radius: 12px;
+            border-left: 3px solid var(--gold-dark);
+        }
+        .devotional-prayer .prayer-label {
+            font-size: 0.7rem;
+            color: rgba(255,255,255,0.5);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .devotional-prayer p {
+            font-size: 0.85rem;
+            color: rgba(255,255,255,0.8);
+            margin-top: 0.25rem;
+            font-style: italic;
+        }
+        .devotional-empty {
+            text-align: center;
+            padding: 2rem;
+            color: rgba(255,255,255,0.4);
+        }
+        .devotional-empty i { font-size: 2rem; margin-bottom: 0.5rem; opacity: 0.3; }
+
+        /* Stats Bar */
+        .stats-bar {
+            display: flex;
+            justify-content: space-around;
+            flex-wrap: wrap;
+            gap: 1rem;
+            margin-bottom: 2rem;
+        }
+        .stat-item {
+            background: white;
+            padding: 1rem 2rem;
+            border-radius: 16px;
+            text-align: center;
+            box-shadow: var(--shadow);
+            flex: 1;
+            min-width: 120px;
+        }
+        .stat-number { font-size: 1.5rem; font-weight: 700; color: var(--gold); }
+        .stat-label { font-size: 0.75rem; color: var(--gray); text-transform: uppercase; }
+        .stat-number.online { color: #2e7d32; display: flex; align-items: center; justify-content: center; gap: 0.5rem; }
+        .online-dot {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            background: #2e7d32;
+            border-radius: 50%;
+            animation: pulse 1.5s infinite;
+        }
+        @keyframes pulse {
+            0% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.5; transform: scale(1.2); }
+            100% { opacity: 1; transform: scale(1); }
+        }
+
+        /* Search & Filter */
+        .search-filter-bar {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 20px;
+            margin-bottom: 2rem;
+            box-shadow: var(--shadow);
+        }
+        .search-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 1rem;
+        }
+        .search-box {
+            flex: 2;
+            position: relative;
+        }
+        .search-box i {
+            position: absolute;
+            left: 1rem;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--gray);
+        }
+        .search-box input {
+            width: 100%;
+            padding: 0.875rem 1rem 0.875rem 2.5rem;
+            border: 2px solid var(--border);
+            border-radius: 12px;
+            font-size: 0.875rem;
+            transition: all 0.2s;
+        }
+        .search-box input:focus {
+            outline: none;
+            border-color: var(--gold);
+            box-shadow: 0 0 0 3px rgba(224,165,38,0.1);
+        }
+        .filter-group {
+            flex: 1;
+            min-width: 150px;
+        }
+        .filter-group select {
+            width: 100%;
+            padding: 0.875rem;
+            border: 2px solid var(--border);
+            border-radius: 12px;
+            background: white;
+            cursor: pointer;
+        }
+
+        /* Members Grid */
+        .members-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+            gap: 1.5rem;
+        }
+        .member-card {
+            background: white;
+            border-radius: 20px;
+            overflow: hidden;
+            box-shadow: var(--shadow);
+            transition: all 0.3s ease;
+            cursor: pointer;
+            position: relative;
+        }
+        .member-card:hover {
+            transform: translateY(-5px);
+            box-shadow: var(--shadow-lg);
+        }
+        .card-avatar {
+            background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);
+            padding: 2rem;
+            text-align: center;
+            position: relative;
+        }
+        .card-avatar i {
+            font-size: 4rem;
+            color: white;
+            background: rgba(255,255,255,0.2);
+            padding: 1rem;
+            border-radius: 50%;
+        }
+        .member-type-badge {
+            position: absolute;
+            top: 1rem;
+            right: 1rem;
+            padding: 0.25rem 0.75rem;
+            border-radius: 20px;
+            font-size: 0.7rem;
+            font-weight: 600;
+            background: rgba(0,0,0,0.5);
+            color: white;
+        }
+        .online-indicator {
+            position: absolute;
+            bottom: 1rem;
+            right: 1rem;
+            width: 12px;
+            height: 12px;
+            background: #ccc;
+            border-radius: 50%;
+            border: 2px solid white;
+        }
+        .online-indicator.active {
+            background: #2e7d32;
+            animation: pulse 1.5s infinite;
+        }
+        .card-content {
+            padding: 1.5rem;
+        }
+        .member-name {
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: var(--dark);
+            margin-bottom: 0.25rem;
+        }
+        .member-occupation {
+            font-size: 0.8rem;
+            color: var(--gray);
+            margin-bottom: 1rem;
+        }
+        .member-contact {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            margin-bottom: 0.5rem;
+            font-size: 0.875rem;
+            color: var(--gray);
+        }
+        .member-contact i { width: 20px; color: var(--gold); }
+        .member-address {
+            font-size: 0.75rem;
+            color: var(--gray);
+            margin-top: 0.5rem;
+            padding-top: 0.5rem;
+            border-top: 1px solid var(--border);
+        }
+        .custom-fields {
+            margin-top: 0.75rem;
+            padding-top: 0.75rem;
+            border-top: 1px solid var(--border);
+        }
+        .custom-field {
+            font-size: 0.7rem;
+            color: var(--gray);
+            margin-bottom: 0.25rem;
+        }
+        .custom-field strong { color: var(--dark); }
+        .card-actions {
+            display: flex;
+            gap: 0.75rem;
+            padding: 1rem 1.5rem 1.5rem;
+            border-top: 1px solid var(--border);
+        }
+        .action-btn {
+            flex: 1;
+            padding: 0.625rem;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            font-weight: 500;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            transition: all 0.2s;
+            text-decoration: none;
+            font-size: 0.8rem;
+        }
+        .action-btn.call {
+            background: #e8f5e9;
+            color: #2e7d32;
+        }
+        .action-btn.call:hover { background: #2e7d32; color: white; }
+        .action-btn.whatsapp {
+            background: #e8f5e9;
+            color: var(--whatsapp);
+        }
+        .action-btn.whatsapp:hover { background: var(--whatsapp); color: white; }
+        .action-btn.chat {
+            background: var(--gold-light);
+            color: var(--gold-dark);
+            position: relative;
+        }
+        .action-btn.chat:hover { background: var(--gold); color: white; }
+        .action-btn.chat:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        .action-btn.chat:disabled:hover {
+            background: var(--gold-light);
+            color: var(--gold-dark);
+        }
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0,0,0,0.7);
+            backdrop-filter: blur(8px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+            padding: 1rem;
+        }
+        .profile-modal {
+            background: white;
+            border-radius: 28px;
+            max-width: 500px;
+            width: 100%;
+            max-height: 90vh;
+            overflow-y: auto;
+            animation: slideUp 0.3s ease;
+        }
+        .profile-header {
+            background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);
+            padding: 2rem;
+            text-align: center;
+            color: var(--dark);
+        }
+        .profile-avatar i {
+            font-size: 5rem;
+            background: rgba(255,255,255,0.2);
+            padding: 1.5rem;
+            border-radius: 50%;
+        }
+        .profile-name {
+            font-size: 1.5rem;
+            margin-top: 1rem;
+        }
+        .profile-body { padding: 1.5rem; }
+        .info-row {
+            display: flex;
+            padding: 0.75rem 0;
+            border-bottom: 1px solid var(--border);
+        }
+        .info-label {
+            width: 100px;
+            font-weight: 600;
+            color: var(--gray);
+        }
+        .info-value { flex: 1; color: var(--dark); }
+        .profile-actions {
+            display: flex;
+            gap: 1rem;
+            padding: 1rem 1.5rem 1.5rem;
+        }
+        .chat-panel {
+            position: fixed;
+            bottom: 1rem;
+            right: 1rem;
+            width: 380px;
+            height: 500px;
+            background: white;
+            border-radius: 20px;
+            box-shadow: var(--shadow-lg);
+            z-index: 200;
+            display: none;
+            flex-direction: column;
+            animation: slideUp 0.3s ease;
+        }
+        .chat-panel.open { display: flex; }
+        .chat-header {
+            background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);
+            padding: 1rem;
+            border-radius: 20px 20px 0 0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .chat-header h4 { color: var(--dark); margin: 0; }
+        .chat-close {
+            background: none;
+            border: none;
+            font-size: 1.5rem;
+            cursor: pointer;
+            color: var(--dark);
+        }
+        .chat-messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 1rem;
+            background: #f5f7fb;
+        }
+        .message {
+            margin-bottom: 1rem;
+            display: flex;
+            flex-direction: column;
+        }
+        .message.sent { align-items: flex-end; }
+        .message.received { align-items: flex-start; }
+        .message-bubble {
+            max-width: 80%;
+            padding: 0.5rem 1rem;
+            border-radius: 18px;
+            font-size: 0.875rem;
+            position: relative;
+        }
+        .message.sent .message-bubble {
+            background: var(--gold);
+            color: var(--dark);
+        }
+        .message.received .message-bubble {
+            background: white;
+            border: 1px solid var(--border);
+        }
+        .message-time {
+            font-size: 0.6rem;
+            opacity: 0.7;
+            margin-top: 0.25rem;
+        }
+        .chat-input-area {
+            display: flex;
+            padding: 1rem;
+            gap: 0.5rem;
+            border-top: 1px solid var(--border);
+        }
+        .chat-input-area input {
+            flex: 1;
+            padding: 0.5rem;
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            outline: none;
+        }
+        .chat-input-area input:disabled {
+            background: #f5f7fb;
+            cursor: not-allowed;
+        }
+        .chat-input-area button {
+            background: var(--gold);
+            border: none;
+            padding: 0.5rem 1rem;
+            border-radius: 20px;
+            cursor: pointer;
+        }
+        .chat-input-area button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        .loading-spinner { text-align: center; padding: 3rem; color: var(--gray); }
+        .loading-spinner i { font-size: 2rem; margin-bottom: 1rem; }
+        .empty-state { text-align: center; padding: 3rem; color: var(--gray); }
+        .empty-state i { font-size: 3rem; margin-bottom: 1rem; opacity: 0.5; }
+        .error-state { text-align: center; padding: 3rem; color: var(--red); }
+        .error-state i { font-size: 3rem; margin-bottom: 1rem; }
+        .toast {
+            position: fixed;
+            bottom: 1rem;
+            right: 1rem;
+            padding: 0.75rem 1.25rem;
+            border-radius: 12px;
+            background: white;
+            box-shadow: var(--shadow-lg);
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            z-index: 1100;
+            animation: slideInRight 0.3s ease;
+        }
+        .toast-success { border-left: 4px solid #2e7d32; }
+        .toast-success i { color: #2e7d32; }
+        .toast-error { border-left: 4px solid var(--red); }
+        .toast-error i { color: var(--red); }
+        .toast-warning { border-left: 4px solid var(--gold); }
+        .toast-warning i { color: var(--gold); }
+        .toast-info { border-left: 4px solid var(--blue); }
+        .toast-info i { color: var(--blue); }
+        .sound-control {
+            position: fixed;
+            bottom: 1rem;
+            left: 1rem;
+            background: white;
+            padding: 0.5rem;
+            border-radius: 50%;
+            box-shadow: var(--shadow);
+            cursor: pointer;
+            z-index: 150;
+            width: 40px;
+            height: 40px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .sound-control i { font-size: 1.2rem; color: var(--gold); }
+
+        /* Login Required Modal */
+        .login-required-modal .modal-container {
+            background: white;
+            border-radius: 24px;
+            max-width: 400px;
+            width: 100%;
+            padding: 2rem;
+            text-align: center;
+        }
+        .login-required-modal .modal-container i {
+            font-size: 3rem;
+            color: var(--gold);
+            margin-bottom: 1rem;
+        }
+        .login-required-modal .modal-container h3 {
+            margin-bottom: 0.5rem;
+            color: var(--dark);
+        }
+        .login-required-modal .modal-container p {
+            color: var(--gray);
+            margin-bottom: 1.5rem;
+        }
+        .login-required-modal .modal-buttons {
+            display: flex;
+            gap: 0.75rem;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+        .login-required-modal .modal-buttons .btn-primary {
+            background: linear-gradient(135deg, var(--gold), var(--gold-dark));
+            color: var(--dark);
+            padding: 0.75rem 2rem;
+            border-radius: 12px;
+            text-decoration: none;
+            font-weight: 600;
+            transition: all 0.2s;
+            border: none;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        .login-required-modal .modal-buttons .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: var(--shadow-lg);
+        }
+        .login-required-modal .modal-buttons .btn-secondary {
+            background: #f8f9fa;
+            color: var(--gray);
+            padding: 0.75rem 2rem;
+            border-radius: 12px;
+            text-decoration: none;
+            font-weight: 500;
+            border: 2px solid var(--border);
+            cursor: pointer;
+            transition: all 0.2s;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        .login-required-modal .modal-buttons .btn-secondary:hover {
+            background: #e9ecef;
+        }
+        .login-required-modal .modal-container .btn-close-modal {
+            margin-top: 1rem;
+            padding: 0.5rem 2rem;
+            border: none;
+            background: transparent;
+            color: var(--gray);
+            cursor: pointer;
+            font-size: 0.9rem;
+        }
+        .login-required-modal .modal-container .btn-close-modal:hover {
+            color: var(--dark);
+        }
+
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(30px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes slideInRight {
+            from { opacity: 0; transform: translateX(100px); }
+            to { opacity: 1; transform: translateX(0); }
+        }
+
+        /* Responsive */
+        @media (max-width: 1024px) {
+            .content-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+        @media (max-width: 768px) {
+            .container { padding: 1rem; }
+            .hero-section { padding: 2rem 1rem; }
+            .hero-section h1 { font-size: 1.5rem; }
+            .members-grid { grid-template-columns: 1fr; }
+            .search-row { flex-direction: column; }
+            .chat-panel { width: calc(100% - 2rem); height: 70vh; right: 1rem; left: 1rem; bottom: 1rem; }
+            .nav-links { flex-direction: column; align-items: center; }
+            .user-menu { border-left: none; padding-left: 0; margin-top: 0.5rem; }
+            .announcements-section { padding: 1rem; }
+            .devotional-section { padding: 1rem; }
+        }
+        @media (max-width: 480px) {
+            .stats-bar { flex-direction: column; }
+            .profile-actions { flex-direction: column; }
+            .login-required-modal .modal-buttons { flex-direction: column; }
+            .login-required-modal .modal-buttons .btn-primary,
+            .login-required-modal .modal-buttons .btn-secondary {
+                width: 100%;
+                justify-content: center;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="sound-control" id="soundControlBtn" title="Toggle Sound Notifications">
+        <i class="fas fa-volume-up"></i>
+    </div>
+
+    <nav class="nav-bar">
+        <div class="logo">
+            <img src="myf.png" alt="Methodist Youth Fellowship Logo" width="40px">
+            <div><h1>Methodist Youth Fellowship</h1><p>Asamankese Circuit</p></div>
+        </div>
+        <div class="nav-links" id="navLinks">
+            <a href="index.html" class="nav-link">Register</a>
+            <a href="login.html" class="nav-link">Login</a>
+            <a href="directory.html" class="nav-link active">Community</a>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div class="hero-section">
+            <i class="fas fa-users" style="font-size: 3rem; margin-bottom: 1rem;"></i>
+            <h1>Our Community</h1>
+            <p>Connect with fellow members, share fellowship, and grow together in faith</p>
+            <div class="login-prompt" id="loginPrompt">
+                <i class="fas fa-info-circle"></i> 
+                <span id="loginPromptText">Browse members freely. <a href="index.html">Register</a> or <a href="login.html">Login</a> to chat and interact.</span>
+            </div>
+        </div>
+
+        <!-- ====== ANNOUNCEMENTS & DEVOTIONAL GRID ====== -->
+        <div class="content-grid">
+            <!-- Announcements -->
+            <div class="announcements-section">
+                <div class="section-header">
+                    <h2><i class="fas fa-bullhorn"></i> Announcements</h2>
+                    <span class="announcement-badge" id="announcementCount">0</span>
+                </div>
+                <div id="announcementsList">
+                    <div class="loading-spinner"><i class="fas fa-spinner fa-pulse"></i><p>Loading announcements...</p></div>
+                </div>
+            </div>
+
+            <!-- Daily Devotional -->
+            <div class="devotional-section">
+                <div class="section-header">
+                    <h2><i class="fas fa-bible"></i> Daily Devotional</h2>
+                    <span class="devotional-date" id="devotionalDate">Today</span>
+                </div>
+                <div id="devotionalContent">
+                    <div class="loading-spinner" style="color: rgba(255,255,255,0.5);">
+                        <i class="fas fa-spinner fa-pulse"></i>
+                        <p>Loading devotion...</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="stats-bar" id="statsBar">
+            <div class="stat-item"><div class="stat-number" id="totalMembers">0</div><div class="stat-label">Total Members</div></div>
+            <div class="stat-item"><div class="stat-number" id="regularMembers">0</div><div class="stat-label">Regular</div></div>
+            <div class="stat-item"><div class="stat-number" id="distantMembers">0</div><div class="stat-label">Distant</div></div>
+            <div class="stat-item"><div class="stat-number online" id="activeNow"><span class="online-dot"></span> 0</div><div class="stat-label">Active Now</div></div>
+        </div>
+
+        <div class="search-filter-bar">
+            <div class="search-row">
+                <div class="search-box">
+                    <i class="fas fa-search"></i>
+                    <input type="text" id="searchInput" placeholder="Search by name, phone, or email...">
+                </div>
+                <div class="filter-group">
+                    <select id="typeFilter">
+                        <option value="all">All Members</option>
+                        <option value="regular">Regular Members</option>
+                        <option value="distant">Distant Members</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <select id="branchFilter">
+                        <option value="all">All Branches</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <div id="membersGrid" class="members-grid">
+            <div class="loading-spinner"><i class="fas fa-spinner fa-pulse"></i><p>Loading community members...</p></div>
+        </div>
+    </div>
+
+    <!-- Chat Panel -->
+    <div id="chatPanel" class="chat-panel">
+        <div class="chat-header">
+            <h4><i class="fas fa-comment-dots"></i> Chat with <span id="chatMemberName">...</span></h4>
+            <button class="chat-close" id="closeChatBtn">&times;</button>
+        </div>
+        <div id="chatMessages" class="chat-messages">
+            <div class="empty-state"><i class="fas fa-comment"></i><p>No messages yet. Start a conversation!</p></div>
+        </div>
+        <div class="chat-input-area">
+            <input type="text" id="chatInput" placeholder="Type a message..." disabled>
+            <button id="sendMessageBtn" disabled><i class="fas fa-paper-plane"></i></button>
+        </div>
+    </div>
+
+    <!-- Login Required Modal -->
+    <div id="loginRequiredModal" class="modal-overlay login-required-modal" style="display: none;">
+        <div class="modal-container">
+            <i class="fas fa-lock"></i>
+            <h3>Login Required</h3>
+            <p>You need to be logged in to chat with members. Please login or register to continue.</p>
+            <div class="modal-buttons">
+                <a href="login.html" class="btn-primary"><i class="fas fa-sign-in-alt"></i> Login</a>
+                <a href="index.html" class="btn-secondary"><i class="fas fa-user-plus"></i> Register</a>
+            </div>
+            <button id="closeLoginModalBtn" class="btn-close-modal">Close</button>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getFirestore, collection, getDocs, query, where, orderBy, doc, getDoc, updateDoc, onSnapshot, addDoc, setDoc, serverTimestamp, limit } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getAuth, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyBg1zkYh-9n2-xRVUqDxSBigYct6NJNbIM",
+            authDomain: "methodist-youth-fellowship.firebaseapp.com",
+            projectId: "methodist-youth-fellowship",
+            storageBucket: "methodist-youth-fellowship.firebasestorage.app",
+            messagingSenderId: "229227093608",
+            appId: "1:229227093608:web:353cef3049184ad295a5dd",
+            measurementId: "G-356NM4HCBZ"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+
+        let membersList = [];
+        let branchesList = [];
+        let customFields = [];
+        let currentMemberData = null;
+        let activeChatWith = null;
+        let unsubscribeChat = null;
+        let onlineStatusListener = null;
+        let onlineUsers = new Set();
+        let heartbeatInterval = null;
+        let unreadMessages = new Map();
+        let messageListeners = new Map();
+        let soundEnabled = true;
+        let audioElement = null;
+        let announcements = [];
+        let devotionalData = null;
+
+        function showToast(message, type = 'success') {
+            const existingToast = document.querySelector('.toast');
+            if (existingToast) existingToast.remove();
+            const toast = document.createElement('div');
+            toast.className = `toast toast-${type}`;
+            const iconMap = {
+                success: 'fa-check-circle',
+                error: 'fa-exclamation-circle',
+                warning: 'fa-exclamation-triangle',
+                info: 'fa-info-circle'
+            };
+            toast.innerHTML = `<i class="fas ${iconMap[type] || iconMap.success}"></i><span>${message}</span>`;
+            document.body.appendChild(toast);
+            setTimeout(() => toast.remove(), 4000);
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str).replace(/[&<>]/g, function(m) {
+                if (m === '&') return '&amp;';
+                if (m === '<') return '&lt;';
+                if (m === '>') return '&gt;';
+                return m;
+            });
+        }
+
+        function checkLocalLogin() {
+            const memberId = localStorage.getItem('mcg_member_id');
+            const memberName = localStorage.getItem('mcg_member_name');
+            const loggedIn = localStorage.getItem('mcg_logged_in') === 'true';
+            if (loggedIn && memberId) {
+                return { loggedIn: true, memberId, memberName };
+            }
+            return { loggedIn: false };
+        }
+
+        function updateNavBar() {
+            const navLinks = document.getElementById('navLinks');
+            const localLogin = checkLocalLogin();
+            const loginPromptText = document.getElementById('loginPromptText');
+            
+            if (localLogin.loggedIn && localLogin.memberName) {
+                navLinks.innerHTML = `
+                    <a href="index.html" class="nav-link">My Profile</a>
+                    <a href="directory.html" class="nav-link active">Community</a>
+                    <div class="user-menu">
+                        <span class="user-name" id="profileNameBtn"><i class="fas fa-user-circle"></i> ${escapeHtml(localLogin.memberName)}</span>
+                        <a href="#" class="nav-link logout-link" id="logoutBtn"><i class="fas fa-sign-out-alt"></i> Logout</a>
+                    </div>
+                `;
+                document.getElementById('logoutBtn')?.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    logout();
+                });
+                document.getElementById('profileNameBtn')?.addEventListener('click', () => {
+                    window.location.href = 'index.html';
+                });
+                loginPromptText.innerHTML = `Welcome, ${escapeHtml(localLogin.memberName)}! You can chat with members.`;
+            } else {
+                navLinks.innerHTML = `
+                    <a href="index.html" class="nav-link">Register</a>
+                    <a href="login.html" class="nav-link">Login</a>
+                    <a href="directory.html" class="nav-link active">Community</a>
+                `;
+                loginPromptText.innerHTML = `Browse members freely. <a href="index.html">Register</a> or <a href="login.html">Login</a> to chat and interact.`;
+            }
+        }
+
+        async function logout() {
+            try {
+                if (currentMemberData) {
+                    for (let [memberId, unsubscribe] of messageListeners) {
+                        if (unsubscribe) unsubscribe();
+                    }
+                    messageListeners.clear();
+                    try {
+                        await setDoc(doc(db, "onlineStatus", currentMemberData.id), {
+                            memberId: currentMemberData.id,
+                            memberName: currentMemberData.fullName,
+                            lastSeen: serverTimestamp(),
+                            isOnline: false
+                        });
+                    } catch (error) {}
+                }
+                await auth.signOut();
+                localStorage.removeItem('mcg_logged_in');
+                localStorage.removeItem('mcg_member_id');
+                localStorage.removeItem('mcg_member_name');
+                localStorage.removeItem('mcg_member_phone');
+                stopHeartbeat();
+                if (onlineStatusListener) onlineStatusListener();
+                showToast("Logged out successfully", 'success');
+                updateNavBar();
+                document.getElementById('chatPanel').classList.remove('open');
+                if (unsubscribeChat) unsubscribeChat();
+                activeChatWith = null;
+                renderMembers();
+            } catch (error) {
+                console.error("Logout error:", error);
+                showToast("Error logging out", 'error');
+            }
+        }
+
+        async function loadCurrentMember() {
+            const localLogin = checkLocalLogin();
+            if (!localLogin.loggedIn || !localLogin.memberId) return false;
+            try {
+                const memberDoc = await getDoc(doc(db, "members", localLogin.memberId));
+                if (memberDoc.exists()) {
+                    currentMemberData = { id: memberDoc.id, ...memberDoc.data() };
+                    startHeartbeat();
+                    listenOnlineStatus();
+                    setupMessageListeners();
+                    return true;
+                }
+                return false;
+            } catch (error) {
+                console.error("Error loading current member:", error);
+                return false;
+            }
+        }
+
+        async function updateOnlineStatus() {
+            if (!currentMemberData) return;
+            try {
+                await setDoc(doc(db, "onlineStatus", currentMemberData.id), {
+                    memberId: currentMemberData.id,
+                    memberName: currentMemberData.fullName,
+                    lastSeen: serverTimestamp(),
+                    isOnline: true
+                });
+            } catch (error) {}
+        }
+
+        function listenOnlineStatus() {
+            if (onlineStatusListener) onlineStatusListener();
+            const onlineRef = collection(db, "onlineStatus");
+            onlineStatusListener = onSnapshot(onlineRef, (snapshot) => {
+                onlineUsers.clear();
+                snapshot.forEach(doc => {
+                    const data = doc.data();
+                    const lastSeen = data.lastSeen?.toDate() || new Date(0);
+                    const isOnline = data.isOnline && (new Date() - lastSeen) < 60000;
+                    if (isOnline) onlineUsers.add(data.memberId);
+                });
+                updateActiveCount();
+                updateOnlineIndicators();
+            }, (error) => console.log("Online status listener error"));
+        }
+
+        function updateActiveCount() {
+            const activeCount = onlineUsers.size;
+            const activeElement = document.getElementById('activeNow');
+            if (activeElement) {
+                activeElement.innerHTML = `<span class="online-dot"></span> ${activeCount}`;
+            }
+        }
+
+        function updateOnlineIndicators() {
+            document.querySelectorAll('.member-card').forEach(card => {
+                const memberId = card.dataset.id;
+                const indicator = card.querySelector('.online-indicator');
+                if (indicator) {
+                    indicator.classList.toggle('active', onlineUsers.has(memberId));
+                }
+            });
+        }
+
+        function startHeartbeat() {
+            if (heartbeatInterval) clearInterval(heartbeatInterval);
+            updateOnlineStatus();
+            heartbeatInterval = setInterval(updateOnlineStatus, 30000);
+        }
+
+        function stopHeartbeat() {
+            if (heartbeatInterval) {
+                clearInterval(heartbeatInterval);
+                heartbeatInterval = null;
+            }
+        }
+
+        function initAudio() {
+            try {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                audioElement = {
+                    play: () => {
+                        try {
+                            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                            const osc = ctx.createOscillator();
+                            const gain = ctx.createGain();
+                            osc.connect(gain);
+                            gain.connect(ctx.destination);
+                            osc.frequency.value = 800;
+                            gain.gain.value = 0.3;
+                            osc.start();
+                            gain.gain.exponentialRampToValueAtTime(0.00001, ctx.currentTime + 0.5);
+                            osc.stop(ctx.currentTime + 0.5);
+                        } catch(e) {}
+                    }
+                };
+            } catch(e) {
+                audioElement = { play: () => {} };
+            }
+        }
+
+        function playNotificationSound() {
+            if (soundEnabled && audioElement) {
+                audioElement.play().catch(() => {});
+            }
+        }
+
+        function setupSoundControls() {
+            const soundBtn = document.getElementById('soundControlBtn');
+            const saved = localStorage.getItem('sound_enabled');
+            if (saved !== null) soundEnabled = saved === 'true';
+            updateSoundIcon();
+            soundBtn.addEventListener('click', () => {
+                soundEnabled = !soundEnabled;
+                localStorage.setItem('sound_enabled', soundEnabled);
+                updateSoundIcon();
+                showToast(`Sound ${soundEnabled ? 'enabled' : 'disabled'}`, 'success');
+            });
+        }
+
+        function updateSoundIcon() {
+            const icon = document.querySelector('#soundControlBtn i');
+            if (icon) icon.className = soundEnabled ? 'fas fa-volume-up' : 'fas fa-volume-mute';
+        }
+
+        // ==================== LOAD ANNOUNCEMENTS ====================
+        async function loadAnnouncements() {
+            try {
+                const announcementsRef = collection(db, "announcements");
+                const q = query(announcementsRef, orderBy("createdAt", "desc"), limit(10));
+                const snapshot = await getDocs(q);
+                announcements = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                renderAnnouncements();
+            } catch (error) {
+                console.error("Error loading announcements:", error);
+                document.getElementById('announcementsList').innerHTML = `
+                    <div class="announcement-empty">
+                        <i class="fas fa-bullhorn"></i>
+                        <p>Unable to load announcements</p>
+                    </div>
+                `;
+            }
+        }
+
+        function renderAnnouncements() {
+            const container = document.getElementById('announcementsList');
+            const countBadge = document.getElementById('announcementCount');
+            
+            if (countBadge) countBadge.textContent = announcements.length;
+            
+            if (announcements.length === 0) {
+                container.innerHTML = `
+                    <div class="announcement-empty">
+                        <i class="fas fa-bullhorn"></i>
+                        <p>No announcements yet. Check back later!</p>
+                    </div>
+                `;
+                return;
+            }
+            
+            container.innerHTML = announcements.map(a => `
+                <div class="announcement-item ${a.urgent ? 'urgent' : ''}">
+                    <div class="announcement-title">
+                        <span>${escapeHtml(a.title || 'Announcement')}</span>
+                        ${a.urgent ? '<span class="urgent-tag">URGENT</span>' : ''}
+                    </div>
+                    <div class="announcement-body">${escapeHtml(a.message || a.content || '')}</div>
+                    <div class="announcement-meta">
+                        <span><i class="fas fa-calendar-alt"></i> ${a.createdAt ? new Date(a.createdAt.toDate ? a.createdAt.toDate() : a.createdAt).toLocaleDateString() : ''}</span>
+                        ${a.author ? `<span><i class="fas fa-user"></i> ${escapeHtml(a.author)}</span>` : ''}
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // ==================== LOAD DEVOTIONAL ====================
+        async function loadDevotional() {
+            try {
+                const devotionalRef = collection(db, "devotionals");
+                const q = query(devotionalRef, orderBy("date", "desc"), limit(1));
+                const snapshot = await getDocs(q);
+                
+                if (!snapshot.empty) {
+                    devotionalData = { id: snapshot.docs[0].id, ...snapshot.docs[0].data() };
+                } else {
+                    // Fallback devotional
+                    devotionalData = {
+                        verse: "Let the peace of Christ rule in your hearts...",
+                        verseRef: "Colossians 3:15",
+                        message: "As members of the Methodist Youth Fellowship, we are called to be peacemakers. Let us allow the peace of Christ to guide our interactions with one another, building a community of love and unity.",
+                        prayer: "Lord, fill our hearts with Your peace. Help us to be instruments of Your love in our fellowship. Amen.",
+                        date: new Date().toISOString()
+                    };
+                }
+                renderDevotional();
+            } catch (error) {
+                console.error("Error loading devotional:", error);
+                // Fallback devotional
+                devotionalData = {
+                    verse: "Let the peace of Christ rule in your hearts...",
+                    verseRef: "Colossians 3:15",
+                    message: "As members of the Methodist Youth Fellowship, we are called to be peacemakers. Let us allow the peace of Christ to guide our interactions with one another, building a community of love and unity.",
+                    prayer: "Lord, fill our hearts with Your peace. Help us to be instruments of Your love in our fellowship. Amen.",
+                    date: new Date().toISOString()
+                };
+                renderDevotional();
+            }
+        }
+
+        function renderDevotional() {
+            const container = document.getElementById('devotionalContent');
+            const dateElement = document.getElementById('devotionalDate');
+            
+            if (devotionalData) {
+                const date = devotionalData.date ? new Date(devotionalData.date.toDate ? devotionalData.date.toDate() : devotionalData.date) : new Date();
+                if (dateElement) dateElement.textContent = date.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+                
+                container.innerHTML = `
+                    <div class="devotional-content">
+                        <div class="devotional-verse">
+                            "${escapeHtml(devotionalData.verse || '')}"
+                            <span class="verse-ref">— ${escapeHtml(devotionalData.verseRef || '')}</span>
+                        </div>
+                        <div class="devotional-message">
+                            ${devotionalData.message ? `<p>${escapeHtml(devotionalData.message)}</p>` : ''}
+                            ${devotionalData.message2 ? `<p>${escapeHtml(devotionalData.message2)}</p>` : ''}
+                            ${devotionalData.message3 ? `<p>${escapeHtml(devotionalData.message3)}</p>` : ''}
+                        </div>
+                        ${devotionalData.prayer ? `
+                        <div class="devotional-prayer">
+                            <div class="prayer-label"><i class="fas fa-hands-praying"></i> Prayer</div>
+                            <p>${escapeHtml(devotionalData.prayer)}</p>
+                        </div>
+                        ` : ''}
+                    </div>
+                `;
+            } else {
+                container.innerHTML = `
+                    <div class="devotional-empty">
+                        <i class="fas fa-bible"></i>
+                        <p>No devotion available today</p>
+                    </div>
+                `;
+            }
+        }
+
+        // ==================== LOAD BRANCHES & CUSTOM FIELDS ====================
+        async function loadBranches() {
+            try {
+                const snap = await getDocs(collection(db, "branches"));
+                branchesList = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                const branchFilter = document.getElementById('branchFilter');
+                if (branchFilter) {
+                    branchFilter.innerHTML = '<option value="all">All Branches</option>' + 
+                        branchesList.map(b => `<option value="${b.id}">${escapeHtml(b.name)}</option>`).join('');
+                }
+            } catch (error) {
+                console.error("Error loading branches:", error);
+            }
+        }
+
+        async function loadCustomFields() {
+            try {
+                const settingsRef = doc(db, "settings", "customFields");
+                const settingsDoc = await getDoc(settingsRef);
+                if (settingsDoc.exists()) {
+                    customFields = settingsDoc.data().fields || [];
+                } else {
+                    customFields = [
+                        { label: "Home District", key: "home_district", type: "text" },
+                        { label: "Birthday", key: "birthday", type: "date" },
+                        { label: "Skills and Talents", key: "skills_talents", type: "text" }
+                    ];
+                }
+            } catch (error) {
+                console.error("Error loading custom fields:", error);
+            }
+        }
+
+        // ==================== LOAD MEMBERS ====================
+        async function loadMembers() {
+            const container = document.getElementById('membersGrid');
+            try {
+                const membersRef = collection(db, "members");
+                const q = query(membersRef, orderBy("fullName", "asc"));
+                const snapshot = await getDocs(q);
+                membersList = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                renderMembers();
+                updateStats();
+                if (currentMemberData) {
+                    setupMessageListeners();
+                }
+            } catch (error) {
+                console.error("Error loading members:", error);
+                if (error.code === 'permission-denied') {
+                    container.innerHTML = `
+                        <div class="error-state">
+                            <i class="fas fa-lock"></i>
+                            <h3>Access Restricted</h3>
+                            <p>Please check your Firestore security rules. The members collection needs public read access.</p>
+                            <button onclick="location.reload()" class="action-btn" style="margin: 1rem auto; max-width: 200px; background: var(--gold); color: var(--dark);">
+                                <i class="fas fa-sync-alt"></i> Retry
+                            </button>
+                        </div>
+                    `;
+                } else {
+                    container.innerHTML = `
+                        <div class="error-state">
+                            <i class="fas fa-exclamation-circle"></i>
+                            <h3>Error Loading Members</h3>
+                            <p>${escapeHtml(error.message || 'Please try again later.')}</p>
+                            <button onclick="location.reload()" class="action-btn" style="margin: 1rem auto; max-width: 200px; background: var(--gold); color: var(--dark);">
+                                <i class="fas fa-sync-alt"></i> Retry
+                            </button>
+                        </div>
+                    `;
+                }
+            }
+        }
+
+        function setupMessageListeners() {
+            for (let [memberId, unsubscribe] of messageListeners) {
+                if (unsubscribe) unsubscribe();
+            }
+            messageListeners.clear();
+            unreadMessages.clear();
+            
+            if (!currentMemberData) return;
+            
+            membersList.forEach(member => {
+                if (member.id === currentMemberData.id) return;
+                
+                const chatId = [currentMemberData.id, member.id].sort().join('_');
+                const messagesRef = collection(db, "chats", chatId, "messages");
+                const q = query(messagesRef, orderBy("timestamp", "desc"));
+                
+                const unsubscribe = onSnapshot(q, (snapshot) => {
+                    let newUnreadCount = 0;
+                    snapshot.forEach(doc => {
+                        const msg = doc.data();
+                        if (msg.receiverId === currentMemberData?.id && !msg.read) {
+                            newUnreadCount++;
+                        }
+                    });
+                    
+                    const previousCount = unreadMessages.get(member.id) || 0;
+                    if (newUnreadCount > previousCount && activeChatWith?.id !== member.id) {
+                        playNotificationSound();
+                        showToast(`New message from ${member.fullName}!`, 'success');
+                    }
+                    
+                    if (newUnreadCount > 0) {
+                        unreadMessages.set(member.id, newUnreadCount);
+                    } else {
+                        unreadMessages.delete(member.id);
+                    }
+                    
+                    updateUnreadBadges();
+                }, (error) => {});
+                
+                messageListeners.set(member.id, unsubscribe);
+            });
+        }
+
+        function updateUnreadBadges() {
+            document.querySelectorAll('.member-card').forEach(card => {
+                const memberId = card.dataset.id;
+                const unreadCount = unreadMessages.get(memberId) || 0;
+                
+                const existingBadge = card.querySelector('.unread-badge');
+                if (existingBadge) existingBadge.remove();
+                
+                if (unreadCount > 0) {
+                    const badge = document.createElement('div');
+                    badge.className = 'unread-badge';
+                    badge.textContent = unreadCount > 9 ? '9+' : unreadCount;
+                    card.querySelector('.card-avatar').appendChild(badge);
+                }
+            });
+        }
+
+        function updateStats() {
+            const total = membersList.length;
+            const regular = membersList.filter(m => m.type === 'regular').length;
+            const distant = membersList.filter(m => m.type === 'distant').length;
+            document.getElementById('totalMembers').textContent = total;
+            document.getElementById('regularMembers').textContent = regular;
+            document.getElementById('distantMembers').textContent = distant;
+        }
+
+        function renderMembers() {
+            const searchTerm = document.getElementById('searchInput')?.value.toLowerCase() || '';
+            const typeFilter = document.getElementById('typeFilter')?.value || 'all';
+            const branchFilter = document.getElementById('branchFilter')?.value || 'all';
+            const container = document.getElementById('membersGrid');
+
+            let filtered = [...membersList];
+
+            if (searchTerm) {
+                filtered = filtered.filter(m => 
+                    m.fullName?.toLowerCase().includes(searchTerm) ||
+                    m.contact?.toLowerCase().includes(searchTerm) ||
+                    m.email?.toLowerCase().includes(searchTerm) ||
+                    m.occupation?.toLowerCase().includes(searchTerm)
+                );
+            }
+
+            if (typeFilter !== 'all') {
+                filtered = filtered.filter(m => m.type === typeFilter);
+            }
+
+            if (branchFilter !== 'all') {
+                filtered = filtered.filter(m => m.branchId === branchFilter);
+            }
+
+            if (filtered.length === 0) {
+                container.innerHTML = '<div class="empty-state"><i class="fas fa-users-slash"></i><p>No members found. Try adjusting your search.</p></div>';
+                return;
+            }
+
+            container.innerHTML = filtered.map(member => {
+                const isSelf = currentMemberData && member.id === currentMemberData.id;
+                const isOnline = onlineUsers.has(member.id);
+                
+                return `
+                <div class="member-card" data-id="${member.id}">
+                    <div class="card-avatar">
+                        <i class="fas fa-user-circle"></i>
+                        <span class="member-type-badge">${member.type === 'regular' ? 'Regular' : 'Distant'}</span>
+                        <div class="online-indicator ${isOnline ? 'active' : ''}"></div>
+                    </div>
+                    <div class="card-content">
+                        <div class="member-name">${escapeHtml(member.fullName)} ${isSelf ? '⭐' : ''}</div>
+                        <div class="member-occupation">${escapeHtml(member.occupation || 'No occupation listed')}</div>
+                        <div class="member-contact"><i class="fas fa-phone"></i> ${escapeHtml(member.contact)}</div>
+                        ${member.email ? `<div class="member-contact"><i class="fas fa-envelope"></i> ${escapeHtml(member.email)}</div>` : ''}
+                        ${member.address ? `<div class="member-address"><i class="fas fa-map-marker-alt"></i> ${escapeHtml(member.address)}</div>` : ''}
+                        <div class="custom-fields">
+                            ${customFields.map(f => member[f.key] ? `<div class="custom-field"><strong>${escapeHtml(f.label)}:</strong> ${escapeHtml(member[f.key])}</div>` : '').join('')}
+                        </div>
+                    </div>
+                    <div class="card-actions">
+                        <a href="tel:${member.contact}" class="action-btn call"><i class="fas fa-phone-alt"></i> Call</a>
+                        <a href="https://wa.me/${member.contact.replace(/\D/g, '')}" target="_blank" class="action-btn whatsapp"><i class="fab fa-whatsapp"></i> WhatsApp</a>
+                        <button class="action-btn chat" data-id="${member.id}" data-name="${escapeHtml(member.fullName)}" ${isSelf ? 'disabled' : ''}>
+                            <i class="fas fa-comment"></i> ${isSelf ? 'You' : 'Chat'}
+                        </button>
+                    </div>
+                </div>
+            `}).join('');
+
+            document.querySelectorAll('.member-card .chat').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const memberId = btn.dataset.id;
+                    const memberName = btn.dataset.name;
+                    
+                    if (!checkLocalLogin().loggedIn) {
+                        showLoginRequiredModal();
+                        return;
+                    }
+                    
+                    if (currentMemberData && memberId === currentMemberData.id) {
+                        showToast("You can't chat with yourself!", 'warning');
+                        return;
+                    }
+                    
+                    openChat(memberId, memberName);
+                });
+            });
+
+            document.querySelectorAll('.member-card').forEach(card => {
+                card.addEventListener('click', (e) => {
+                    if (!e.target.closest('.action-btn')) {
+                        const memberId = card.dataset.id;
+                        const member = membersList.find(m => m.id === memberId);
+                        if (member) showMemberProfile(member);
+                    }
+                });
+            });
+        }
+
+        function showMemberProfile(member) {
+            const customFieldsHtml = customFields.map(field => `
+                <div class="info-row"><div class="info-label">${escapeHtml(field.label)}:</div><div class="info-value">${escapeHtml(member[field.key] || '—')}</div></div>
+            `).join('');
+
+            const isSelf = currentMemberData && member.id === currentMemberData.id;
+
+            const modal = document.createElement('div');
+            modal.className = 'modal-overlay';
+            modal.innerHTML = `
+                <div class="profile-modal">
+                    <div class="profile-header">
+                        <div class="profile-avatar"><i class="fas fa-user-circle"></i></div>
+                        <div class="profile-name">${escapeHtml(member.fullName)} ${isSelf ? '⭐' : ''}</div>
+                        <div>${member.type === 'regular' ? 'Regular Member' : 'Distant Member'}</div>
+                        ${onlineUsers.has(member.id) ? '<p style="margin-top: 0.5rem; color: #2e7d32;"><span class="online-dot"></span> Online Now</p>' : ''}
+                    </div>
+                    <div class="profile-body">
+                        <div class="info-row"><div class="info-label">Phone:</div><div class="info-value"><a href="tel:${member.contact}">${escapeHtml(member.contact)}</a></div></div>
+                        <div class="info-row"><div class="info-label">Email:</div><div class="info-value">${escapeHtml(member.email || '—')}</div></div>
+                        <div class="info-row"><div class="info-label">Occupation:</div><div class="info-value">${escapeHtml(member.occupation || '—')}</div></div>
+                        <div class="info-row"><div class="info-label">Branch:</div><div class="info-value">${escapeHtml(member.branchName || 'Main Church')}</div></div>
+                        ${member.address ? `<div class="info-row"><div class="info-label">Address:</div><div class="info-value">${escapeHtml(member.address)}</div></div>` : ''}
+                        ${customFieldsHtml}
+                        <div class="info-row"><div class="info-label">Joined:</div><div class="info-value">${member.createdAt ? new Date(member.createdAt).toLocaleDateString() : '—'}</div></div>
+                    </div>
+                    <div class="profile-actions">
+                        <a href="tel:${member.contact}" class="action-btn call" style="text-decoration: none;"><i class="fas fa-phone-alt"></i> Call</a>
+                        <a href="https://wa.me/${member.contact.replace(/\D/g, '')}" target="_blank" class="action-btn whatsapp" style="text-decoration: none;"><i class="fab fa-whatsapp"></i> WhatsApp</a>
+                        ${!isSelf ? `<button class="action-btn chat" id="profileChatBtn"><i class="fas fa-comment"></i> Chat</button>` : ''}
+                        <button class="action-btn" id="closeProfileBtn" style="background: #f8f9fa; color: var(--gray);">Close</button>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(modal);
+
+            document.getElementById('profileChatBtn')?.addEventListener('click', () => {
+                if (!checkLocalLogin().loggedIn) {
+                    modal.remove();
+                    showLoginRequiredModal();
+                    return;
+                }
+                modal.remove();
+                openChat(member.id, member.fullName);
+            });
+            document.getElementById('closeProfileBtn')?.addEventListener('click', () => modal.remove());
+        }
+
+        function showLoginRequiredModal() {
+            const modal = document.getElementById('loginRequiredModal');
+            modal.style.display = 'flex';
+            document.getElementById('closeLoginModalBtn').onclick = () => { modal.style.display = 'none'; };
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) modal.style.display = 'none';
+            });
+        }
+
+        function openChat(memberId, memberName) {
+            if (!checkLocalLogin().loggedIn) {
+                showLoginRequiredModal();
+                return;
+            }
+            
+            if (!currentMemberData) {
+                showToast("Please login to chat", 'warning');
+                return;
+            }
+            
+            if (memberId === currentMemberData.id) {
+                showToast("You can't chat with yourself!", 'warning');
+                return;
+            }
+            
+            markMessagesAsRead(memberId);
+            
+            const chatPanel = document.getElementById('chatPanel');
+            document.getElementById('chatMemberName').textContent = memberName;
+            activeChatWith = { id: memberId, name: memberName };
+            chatPanel.classList.add('open');
+            document.getElementById('chatInput').disabled = false;
+            document.getElementById('sendMessageBtn').disabled = false;
+            loadChatMessages(memberId);
+        }
+
+        async function markMessagesAsRead(memberId) {
+            if (!currentMemberData) return;
+            const chatId = [currentMemberData.id, memberId].sort().join('_');
+            const messagesRef = collection(db, "chats", chatId, "messages");
+            const q = query(messagesRef, where("receiverId", "==", currentMemberData.id), where("read", "==", false));
+            
+            try {
+                const snapshot = await getDocs(q);
+                const batch = [];
+                snapshot.forEach(doc => {
+                    batch.push(updateDoc(doc.ref, { read: true, readAt: serverTimestamp() }));
+                });
+                await Promise.all(batch);
+                unreadMessages.delete(memberId);
+                updateUnreadBadges();
+            } catch (error) {
+                console.error("Error marking messages as read:", error);
+            }
+        }
+
+        function loadChatMessages(memberId) {
+            if (unsubscribeChat) unsubscribeChat();
+            
+            const chatId = [currentMemberData.id, memberId].sort().join('_');
+            const chatRef = collection(db, "chats", chatId, "messages");
+            const q = query(chatRef, orderBy("timestamp", "asc"));
+            
+            unsubscribeChat = onSnapshot(q, (snapshot) => {
+                const container = document.getElementById('chatMessages');
+                if (snapshot.empty) {
+                    container.innerHTML = '<div class="empty-state"><i class="fas fa-comment"></i><p>No messages yet. Start a conversation!</p></div>';
+                    return;
+                }
+                
+                container.innerHTML = '';
+                snapshot.forEach(doc => {
+                    const msg = doc.data();
+                    const isSent = msg.senderId === currentMemberData?.id;
+                    const messageDiv = document.createElement('div');
+                    messageDiv.className = `message ${isSent ? 'sent' : 'received'}`;
+                    const time = msg.timestamp ? new Date(msg.timestamp.toDate()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+                    messageDiv.innerHTML = `
+                        <div class="message-bubble">
+                            ${escapeHtml(msg.text)}
+                            <div class="message-time">${time}</div>
+                        </div>
+                    `;
+                    container.appendChild(messageDiv);
+                });
+                container.scrollTop = container.scrollHeight;
+            }, (error) => {
+                console.error("Chat listener error:", error);
+            });
+        }
+
+        async function sendMessage() {
+            const input = document.getElementById('chatInput');
+            const message = input.value.trim();
+            if (!message || !activeChatWith || !currentMemberData) return;
+            
+            const chatId = [currentMemberData.id, activeChatWith.id].sort().join('_');
+            const chatRef = collection(db, "chats", chatId, "messages");
+            
+            try {
+                await addDoc(chatRef, {
+                    text: message,
+                    senderId: currentMemberData.id,
+                    senderName: currentMemberData.fullName,
+                    receiverId: activeChatWith.id,
+                    timestamp: serverTimestamp(),
+                    read: false
+                });
+                input.value = '';
+            } catch (error) {
+                console.error("Error sending message:", error);
+                showToast("Error sending message. Please try again.", 'error');
+            }
+        }
+
+        document.getElementById('closeChatBtn')?.addEventListener('click', () => {
+            document.getElementById('chatPanel').classList.remove('open');
+            if (unsubscribeChat) unsubscribeChat();
+            activeChatWith = null;
+            document.getElementById('chatInput').disabled = true;
+            document.getElementById('sendMessageBtn').disabled = true;
+        });
+
+        document.getElementById('sendMessageBtn')?.addEventListener('click', sendMessage);
+        document.getElementById('chatInput')?.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') sendMessage();
+        });
+
+        document.getElementById('searchInput')?.addEventListener('input', renderMembers);
+        document.getElementById('typeFilter')?.addEventListener('change', renderMembers);
+        document.getElementById('branchFilter')?.addEventListener('change', renderMembers);
+
+        window.addEventListener('beforeunload', async () => {
+            if (currentMemberData) {
+                try {
+                    await setDoc(doc(db, "onlineStatus", currentMemberData.id), {
+                        memberId: currentMemberData.id,
+                        memberName: currentMemberData.fullName,
+                        lastSeen: serverTimestamp(),
+                        isOnline: false
+                    });
+                } catch (error) {}
+            }
+            stopHeartbeat();
+        });
+
+        async function init() {
+            initAudio();
+            setupSoundControls();
+            updateNavBar();
+            await loadBranches();
+            await loadCustomFields();
+            await loadAnnouncements();
+            await loadDevotional();
+            await loadMembers();
+            
+            const localLogin = checkLocalLogin();
+            if (localLogin.loggedIn) {
+                await loadCurrentMember();
+                await loadMembers();
+            }
+        }
+        
+        init();
+    </script>
+</body>
+</html>

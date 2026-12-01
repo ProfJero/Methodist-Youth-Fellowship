@@ -1,0 +1,2857 @@
+document.body.classList.add('loading');
+
+// Firebase Imports
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+import { getFirestore, collection, addDoc, getDocs, query, where, orderBy, deleteDoc, doc, updateDoc, getDoc, setDoc, onSnapshot, writeBatch, limit } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, sendPasswordResetEmail, createUserWithEmailAndPassword, fetchSignInMethodsForEmail } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+
+// Firebase Config
+const firebaseConfig = {
+    apiKey: "AIzaSyBg1zkYh-9n2-xRVUqDxSBigYct6NJNbIM",
+    authDomain: "methodist-youth-fellowship.firebaseapp.com",
+    projectId: "methodist-youth-fellowship",
+    storageBucket: "methodist-youth-fellowship.firebasestorage.app",
+    messagingSenderId: "229227093608",
+    appId: "1:229227093608:web:353cef3049184ad295a5dd",
+    measurementId: "G-356NM4HCBZ"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const auth = getAuth(app);
+
+// Global State
+let currentUser = null;
+let currentUserData = null;
+let membersList = [];
+let branchesList = [];
+let adminsList = [];
+let activeTab = 'members';
+let notifications = [];
+let unsubscribeMembers = null;
+let unsubscribeNotifications = null;
+let announcements = [];
+let devotionals = [];
+let unsubscribeAnnouncements = null;
+let unsubscribeDevotionals = null;
+let pinResetRequests = [];
+let unsubscribePinResetRequests = null;
+
+// Custom Fields
+let customFields = [];
+
+// Filters
+let searchQuery = '';
+let filterType = 'all';
+let filterBranch = 'all';
+let filterPayment = 'all';
+let filterApproval = 'all';
+let sortBy = 'name';
+let sortOrder = 'asc';
+let currentPage = 1;
+let itemsPerPage = 10;
+
+// Pending approvals selection
+let selectedPendingMembers = new Set();
+
+// ==================== HELPER FUNCTIONS ====================
+function escapeHtml(str) {
+    if (!str) return '';
+    return String(str).replace(/[&<>]/g, function(m) {
+        if (m === '&') return '&amp;';
+        if (m === '<') return '&lt;';
+        if (m === '>') return '&gt;';
+        return m;
+    });
+}
+
+function showToast(message, type = 'success') {
+    const existingToast = document.querySelector('.toast');
+    if (existingToast) existingToast.remove();
+    
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+    const iconMap = {
+        success: 'fa-check-circle',
+        error: 'fa-exclamation-circle',
+        warning: 'fa-exclamation-triangle',
+        info: 'fa-info-circle'
+    };
+    toast.innerHTML = `<i class="fas ${iconMap[type] || iconMap.success}"></i><span>${message}</span>`;
+    document.body.appendChild(toast);
+    setTimeout(() => toast.remove(), 3000);
+}
+
+function showDashboard() {
+    const loginContainer = document.getElementById('loginContainer');
+    const dashboardContainer = document.getElementById('dashboardContainer');
+    if (loginContainer) loginContainer.style.display = 'none';
+    if (dashboardContainer) dashboardContainer.style.display = 'block';
+    document.body.classList.add('loaded');
+}
+
+function hideDashboard() {
+    const loginContainer = document.getElementById('loginContainer');
+    const dashboardContainer = document.getElementById('dashboardContainer');
+    if (loginContainer) loginContainer.style.display = 'flex';
+    if (dashboardContainer) dashboardContainer.style.display = 'none';
+}
+
+function updatePendingBadge() {
+    const pendingCount = membersList.filter(m => m.approvalStatus === 'pending').length;
+    const badge = document.getElementById('pendingBadge');
+    if (badge) {
+        badge.textContent = pendingCount;
+        badge.style.display = pendingCount > 0 ? 'inline-block' : 'none';
+    }
+}
+
+// ==================== SAFE LOAD FUNCTIONS ====================
+async function safeLoadMembers() {
+    try {
+        const membersRef = collection(db, "members");
+        const q = query(membersRef, orderBy("createdAt", "desc"));
+        const snapshot = await getDocs(q);
+        membersList = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        updatePendingBadge();
+        if (activeTab === 'members') renderMembersPage();
+        else if (activeTab === 'dashboard') renderDashboardPage();
+        else if (activeTab === 'pending') renderPendingApprovalsPage();
+        return true;
+    } catch (error) {
+        console.error("Error loading members:", error);
+        membersList = [];
+        if (activeTab === 'members') renderMembersPage();
+        return false;
+    }
+}
+
+async function safeLoadPinResetRequests() {
+    try {
+        const requestsRef = collection(db, "pinResetRequests");
+        const q = query(requestsRef, orderBy("createdAt", "desc"));
+        const snapshot = await getDocs(q);
+        pinResetRequests = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        updatePinResetBadge();
+        if (activeTab === 'pinresetrequests') renderPinResetRequestsPage();
+        return true;
+    } catch (error) {
+        console.error("Error loading PIN reset requests:", error);
+        pinResetRequests = [];
+        return false;
+    }
+}
+
+async function safeLoadNotifications() {
+    try {
+        const notificationsRef = collection(db, "notifications");
+        const q = query(notificationsRef, orderBy("createdAt", "desc"), limit(50));
+        const snapshot = await getDocs(q);
+        notifications = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        updateNotificationBadge();
+        return true;
+    } catch (error) {
+        console.error("Error loading notifications:", error);
+        notifications = [];
+        return false;
+    }
+}
+
+// ==================== LOAD CUSTOM FIELDS ====================
+async function loadCustomFields() {
+    try {
+        const settingsRef = doc(db, "settings", "customFields");
+        const settingsDoc = await getDoc(settingsRef);
+        
+        if (settingsDoc.exists()) {
+            customFields = settingsDoc.data().fields || [];
+            customFields = customFields.map(field => ({
+                ...field,
+                key: field.key ? field.key.replace(/[~*/[\]/]/g, '_') : field.label.toLowerCase().replace(/[^a-z0-9]/g, '_')
+            }));
+        } else {
+            customFields = [
+                { label: "Home District", key: "home_district", type: "text" },
+                { label: "Birthday", key: "birthday", type: "date" },
+                { label: "Skills and Talents", key: "skills_talents", type: "text" }
+            ];
+            await saveCustomFieldsToFirestore();
+        }
+    } catch (error) {
+        console.error("Error loading custom fields:", error);
+        const saved = localStorage.getItem('mcg_custom_fields');
+        if (saved) customFields = JSON.parse(saved);
+    }
+}
+
+async function saveCustomFieldsToFirestore() {
+    try {
+        const settingsRef = doc(db, "settings", "customFields");
+        await setDoc(settingsRef, { fields: customFields, updatedAt: new Date().toISOString() });
+        localStorage.setItem('mcg_custom_fields', JSON.stringify(customFields));
+        return true;
+    } catch (error) {
+        console.error("Error saving custom fields:", error);
+        return false;
+    }
+}
+
+// ==================== LOAD BRANCHES ====================
+async function loadBranches() {
+    try {
+        const snap = await getDocs(collection(db, "branches"));
+        branchesList = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        return true;
+    } catch (error) {
+        console.error("Error loading branches:", error);
+        branchesList = [];
+        return false;
+    }
+}
+
+// ==================== LOAD ADMINS ====================
+async function loadAdmins() {
+    if (currentUserData?.role !== 'super_admin') return;
+    try {
+        const usersSnapshot = await getDocs(collection(db, "users"));
+        const admins = [];
+        usersSnapshot.forEach(doc => {
+            const data = doc.data();
+            if (data.role === 'branch_admin') {
+                admins.push({ id: doc.id, ...data });
+            }
+        });
+        adminsList = admins;
+    } catch (error) {
+        console.error("Error loading admins:", error);
+        adminsList = [];
+    }
+}
+
+// ==================== NOTIFICATIONS ====================
+function setupNotificationsListener() {
+    if (unsubscribeNotifications) unsubscribeNotifications();
+    
+    try {
+        const notificationsRef = collection(db, "notifications");
+        const q = query(notificationsRef, orderBy("createdAt", "desc"), limit(50));
+        
+        unsubscribeNotifications = onSnapshot(q, (snapshot) => {
+            notifications = [];
+            snapshot.forEach(doc => {
+                notifications.push({ id: doc.id, ...doc.data() });
+            });
+            updateNotificationBadge();
+            if (document.getElementById('notificationPanel')?.classList.contains('open')) {
+                renderNotificationPanel();
+            }
+        }, (error) => {
+            console.error("Notifications listener error:", error);
+            safeLoadNotifications();
+        });
+    } catch (error) {
+        console.error("Failed to setup notifications:", error);
+        safeLoadNotifications();
+    }
+}
+
+async function addApprovalNotification(member, status, reason = '') {
+    try {
+        const notification = {
+            title: status === 'approved' ? "Member Approved" : "Member Rejected",
+            message: status === 'approved' 
+                ? `${member.fullName} has been approved as a member.` 
+                : `${member.fullName}'s registration was rejected.${reason ? ` Reason: ${reason}` : ''}`,
+            memberId: member.id,
+            type: 'approval',
+            read: false,
+            createdAt: new Date().toISOString()
+        };
+        await addDoc(collection(db, "notifications"), notification);
+    } catch (error) {
+        console.error("Failed to add approval notification:", error);
+    }
+}
+
+function updateNotificationBadge() {
+    const unreadCount = notifications.filter(n => !n.read).length;
+    const pendingRequests = pinResetRequests ? pinResetRequests.filter(r => r.status === 'pending').length : 0;
+    const totalPending = unreadCount + pendingRequests;
+    
+    const badge = document.getElementById('notificationBadge');
+    if (badge) {
+        if (totalPending > 0) {
+            badge.textContent = totalPending > 99 ? '99+' : totalPending;
+            badge.classList.remove('hidden');
+        } else {
+            badge.classList.add('hidden');
+        }
+    }
+}
+
+function renderNotificationPanel() {
+    const listContainer = document.getElementById('notificationList');
+    if (!listContainer) return;
+    
+    if (notifications.length === 0) {
+        listContainer.innerHTML = '<div class="notification-empty">No notifications</div>';
+        return;
+    }
+    
+    listContainer.innerHTML = notifications.map(notif => `
+        <div class="notification-item ${!notif.read ? 'unread' : ''}" data-id="${notif.id}" data-member-id="${notif.memberId}">
+            <div class="notification-icon">
+                <i class="fas ${notif.type === 'approval' ? 'fa-user-check' : 'fa-user-plus'}"></i>
+            </div>
+            <div class="notification-content">
+                <div class="notification-title">${escapeHtml(notif.title)}</div>
+                <div class="notification-message">${escapeHtml(notif.message)}</div>
+                <div class="notification-time">${new Date(notif.createdAt).toLocaleString()}</div>
+            </div>
+        </div>
+    `).join('');
+    
+    document.querySelectorAll('.notification-item').forEach(item => {
+        item.addEventListener('click', async () => {
+            const notifId = item.dataset.id;
+            const memberId = item.dataset.memberId;
+            
+            try {
+                await updateDoc(doc(db, "notifications", notifId), { read: true });
+            } catch (error) {
+                console.error("Failed to mark notification as read:", error);
+            }
+            
+            document.getElementById('notificationPanel').classList.remove('open');
+            if (memberId) {
+                activeTab = 'members';
+                document.querySelectorAll('.nav-item').forEach(nav => nav.classList.remove('active'));
+                document.querySelector('.nav-item[data-tab="members"]').classList.add('active');
+                document.getElementById('pageTitle').innerHTML = 'Members Management';
+                renderMembersPage();
+                
+                setTimeout(() => {
+                    const memberRow = document.querySelector(`.member-row[data-id="${memberId}"]`);
+                    if (memberRow) {
+                        memberRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        memberRow.style.backgroundColor = 'rgba(224, 165, 38, 0.2)';
+                        setTimeout(() => { memberRow.style.backgroundColor = ''; }, 2000);
+                    }
+                }, 100);
+            }
+        });
+    });
+}
+
+// ==================== ANNOUNCEMENTS MANAGEMENT ====================
+function setupAnnouncementsListener() {
+    if (unsubscribeAnnouncements) unsubscribeAnnouncements();
+    
+    try {
+        const announcementsRef = collection(db, "announcements");
+        const q = query(announcementsRef, orderBy("createdAt", "desc"));
+        
+        unsubscribeAnnouncements = onSnapshot(q, (snapshot) => {
+            announcements = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+            if (activeTab === 'announcements') {
+                renderAnnouncementsPage();
+            }
+        }, (error) => {
+            console.error("Announcements listener error:", error);
+            loadAnnouncementsOnce();
+        });
+    } catch (error) {
+        console.error("Failed to setup announcements listener:", error);
+        loadAnnouncementsOnce();
+    }
+}
+
+async function loadAnnouncementsOnce() {
+    try {
+        const announcementsRef = collection(db, "announcements");
+        const q = query(announcementsRef, orderBy("createdAt", "desc"));
+        const snapshot = await getDocs(q);
+        announcements = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        if (activeTab === 'announcements') {
+            renderAnnouncementsPage();
+        }
+    } catch (error) {
+        console.error("Error loading announcements:", error);
+        announcements = [];
+    }
+}
+
+function renderAnnouncementsPage() {
+    const container = document.getElementById('tabContent');
+    if (!container) return;
+    
+    container.innerHTML = `
+        <div class="action-bar">
+            <button id="addAnnouncementBtn" class="btn-gold"><i class="fas fa-plus"></i> New Announcement</button>
+        </div>
+        <div class="table-container">
+            <div class="table-responsive">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Title</th>
+                            <th>Message</th>
+                            <th>Status</th>
+                            <th>Date</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${announcements.length === 0 ? `
+                            <tr><td colspan="5"><div class="empty-state"><i class="fas fa-bullhorn"></i><p>No announcements yet. Create your first announcement!</p></div></td></tr>
+                        ` : ''}
+                        ${announcements.map(a => `
+                            <tr>
+                                <td><strong>${escapeHtml(a.title || 'Untitled')}</strong></td>
+                                <td>${escapeHtml((a.message || a.content || '').substring(0, 100))}${(a.message || a.content || '').length > 100 ? '...' : ''}</td>
+                                <td>${a.urgent ? '<span class="status-badge status-pending" style="background:#ffebee;color:#c62828;">URGENT</span>' : '<span class="status-badge status-regular">Normal</span>'}</td>
+                                <td>${a.createdAt ? new Date(a.createdAt).toLocaleDateString() : '—'}</td>
+                                <td class="action-buttons-cell">
+                                    <button class="action-btn edit-announcement" data-id="${a.id}" title="Edit"><i class="fas fa-edit"></i></button>
+                                    <button class="action-btn delete-announcement" data-id="${a.id}" title="Delete"><i class="fas fa-trash"></i></button>
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+    
+    document.getElementById('addAnnouncementBtn')?.addEventListener('click', () => openAnnouncementModal());
+    document.querySelectorAll('.edit-announcement').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const announcement = announcements.find(a => a.id === btn.dataset.id);
+            if (announcement) openAnnouncementModal(announcement);
+        });
+    });
+    document.querySelectorAll('.delete-announcement').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            if (confirm("Delete this announcement?")) {
+                try {
+                    await deleteDoc(doc(db, "announcements", btn.dataset.id));
+                    showToast("Announcement deleted successfully");
+                } catch (error) {
+                    showToast("Error deleting announcement: " + error.message, 'error');
+                }
+            }
+        });
+    });
+}
+
+function openAnnouncementModal(announcement = null) {
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+        <div class="modal-container">
+            <div class="modal-header">
+                <h3><i class="fas ${announcement ? 'fa-edit' : 'fa-bullhorn'}"></i> ${announcement ? 'Edit Announcement' : 'Create New Announcement'}</h3>
+                <button class="modal-close">&times;</button>
+            </div>
+            <form id="announcementForm">
+                <div class="modal-body">
+                    <input type="hidden" id="announcementId" value="${announcement?.id || ''}">
+                    
+                    <div class="form-group">
+                        <label><i class="fas fa-heading"></i> Title *</label>
+                        <input type="text" id="announcementTitle" value="${escapeHtml(announcement?.title || '')}" required placeholder="Enter announcement title">
+                    </div>
+                    
+                    <div class="form-group">
+                        <label><i class="fas fa-align-left"></i> Message *</label>
+                        <textarea id="announcementMessage" rows="5" required placeholder="Write your announcement message here...">${escapeHtml(announcement?.message || announcement?.content || '')}</textarea>
+                    </div>
+                    
+                    <div class="checkbox-group">
+                        <input type="checkbox" id="announcementUrgent" ${announcement?.urgent ? 'checked' : ''}>
+                        <label><i class="fas fa-exclamation-triangle"></i> Mark as URGENT</label>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label><i class="fas fa-user-edit"></i> Author</label>
+                        <input type="text" id="announcementAuthor" value="${escapeHtml(announcement?.author || currentUserData?.name || currentUserData?.fullName || currentUserData?.email || 'Admin')}" placeholder="Author name">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn-secondary modal-close-btn">Cancel</button>
+                    <button type="submit" class="btn-gold"><i class="fas fa-save"></i> ${announcement ? 'Update' : 'Publish'}</button>
+                </div>
+            </form>
+        </div>
+    `;
+    document.body.appendChild(modal);
+    
+    document.getElementById('announcementForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const submitBtn = e.target.querySelector('[type="submit"]');
+        const originalText = submitBtn.innerHTML;
+        submitBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Saving...';
+        submitBtn.disabled = true;
+        
+        const id = document.getElementById('announcementId').value;
+        const data = {
+            title: document.getElementById('announcementTitle').value.trim(),
+            message: document.getElementById('announcementMessage').value.trim(),
+            content: document.getElementById('announcementMessage').value.trim(),
+            urgent: document.getElementById('announcementUrgent').checked,
+            author: document.getElementById('announcementAuthor').value.trim() || currentUserData?.name || currentUserData?.fullName || currentUserData?.email || 'Admin',
+            updatedAt: new Date().toISOString()
+        };
+        
+        try {
+            if (!id) {
+                data.createdAt = new Date().toISOString();
+                await addDoc(collection(db, "announcements"), data);
+                showToast("📢 Announcement published successfully!", 'success');
+            } else {
+                await updateDoc(doc(db, "announcements", id), data);
+                showToast("📝 Announcement updated successfully!", 'success');
+            }
+            modal.remove();
+        } catch (error) {
+            showToast("Error: " + error.message, 'error');
+            submitBtn.innerHTML = originalText;
+            submitBtn.disabled = false;
+        }
+    });
+    
+    modal.querySelectorAll('.modal-close, .modal-close-btn').forEach(btn => btn.addEventListener('click', () => modal.remove()));
+}
+
+// ==================== DEVOTIONALS MANAGEMENT ====================
+function setupDevotionalsListener() {
+    if (unsubscribeDevotionals) unsubscribeDevotionals();
+    
+    try {
+        const devotionalsRef = collection(db, "devotionals");
+        const q = query(devotionalsRef, orderBy("date", "desc"));
+        
+        unsubscribeDevotionals = onSnapshot(q, (snapshot) => {
+            devotionals = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+            if (activeTab === 'devotionals') {
+                renderDevotionalsPage();
+            }
+        }, (error) => {
+            console.error("Devotionals listener error:", error);
+            loadDevotionalsOnce();
+        });
+    } catch (error) {
+        console.error("Failed to setup devotionals listener:", error);
+        loadDevotionalsOnce();
+    }
+}
+
+async function loadDevotionalsOnce() {
+    try {
+        const devotionalsRef = collection(db, "devotionals");
+        const q = query(devotionalsRef, orderBy("date", "desc"));
+        const snapshot = await getDocs(q);
+        devotionals = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        if (activeTab === 'devotionals') {
+            renderDevotionalsPage();
+        }
+    } catch (error) {
+        console.error("Error loading devotionals:", error);
+        devotionals = [];
+    }
+}
+
+function renderDevotionalsPage() {
+    const container = document.getElementById('tabContent');
+    if (!container) return;
+    
+    container.innerHTML = `
+        <div class="action-bar">
+            <button id="addDevotionalBtn" class="btn-gold"><i class="fas fa-plus"></i> New Devotional</button>
+        </div>
+        <div class="table-container">
+            <div class="table-responsive">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Verse</th>
+                            <th>Reference</th>
+                            <th>Status</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${devotionals.length === 0 ? `
+                            <tr><td colspan="5"><div class="empty-state"><i class="fas fa-bible"></i><p>No devotionals yet. Create your first devotional!</p></div></td></tr>
+                        ` : ''}
+                        ${devotionals.map(d => `
+                            <tr>
+                                <td>${d.date ? new Date(d.date).toLocaleDateString() : '—'}</td>
+                                <td><em>${escapeHtml((d.verse || '').substring(0, 60))}${(d.verse || '').length > 60 ? '...' : ''}</em></td>
+                                <td><strong>${escapeHtml(d.verseRef || '—')}</strong></td>
+                                <td><span class="status-badge status-regular">${d.published !== false ? 'Published' : 'Draft'}</span></td>
+                                <td class="action-buttons-cell">
+                                    <button class="action-btn edit-devotional" data-id="${d.id}" title="Edit"><i class="fas fa-edit"></i></button>
+                                    <button class="action-btn delete-devotional" data-id="${d.id}" title="Delete"><i class="fas fa-trash"></i></button>
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+    
+    document.getElementById('addDevotionalBtn')?.addEventListener('click', () => openDevotionalModal());
+    document.querySelectorAll('.edit-devotional').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const devotional = devotionals.find(d => d.id === btn.dataset.id);
+            if (devotional) openDevotionalModal(devotional);
+        });
+    });
+    document.querySelectorAll('.delete-devotional').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            if (confirm("Delete this devotional?")) {
+                try {
+                    await deleteDoc(doc(db, "devotionals", btn.dataset.id));
+                    showToast("Devotional deleted successfully");
+                } catch (error) {
+                    showToast("Error deleting devotional: " + error.message, 'error');
+                }
+            }
+        });
+    });
+}
+
+function openDevotionalModal(devotional = null) {
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+        <div class="modal-container">
+            <div class="modal-header">
+                <h3><i class="fas ${devotional ? 'fa-edit' : 'fa-bible'}"></i> ${devotional ? 'Edit Devotional' : 'Create New Devotional'}</h3>
+                <button class="modal-close">&times;</button>
+            </div>
+            <form id="devotionalForm">
+                <div class="modal-body">
+                    <input type="hidden" id="devotionalId" value="${devotional?.id || ''}">
+                    
+                    <div class="form-group">
+                        <label><i class="fas fa-calendar-alt"></i> Date *</label>
+                        <input type="date" id="devotionalDate" value="${devotional?.date ? new Date(devotional.date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]}" required>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label><i class="fas fa-quote-left"></i> Bible Verse *</label>
+                        <textarea id="devotionalVerse" rows="2" required placeholder="Enter the Bible verse">${escapeHtml(devotional?.verse || '')}</textarea>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label><i class="fas fa-book"></i> Verse Reference *</label>
+                        <input type="text" id="devotionalRef" value="${escapeHtml(devotional?.verseRef || '')}" required placeholder="e.g., Colossians 3:15">
+                    </div>
+                    
+                    <div class="form-group">
+                        <label><i class="fas fa-pen-fancy"></i> Message (Part 1) *</label>
+                        <textarea id="devotionalMessage" rows="3" required placeholder="Enter the main devotional message">${escapeHtml(devotional?.message || '')}</textarea>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label><i class="fas fa-pen-fancy"></i> Message (Part 2) <span style="color:var(--text-light);font-weight:400;font-size:0.7rem;">(optional)</span></label>
+                        <textarea id="devotionalMessage2" rows="2" placeholder="Additional message (optional)">${escapeHtml(devotional?.message2 || '')}</textarea>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label><i class="fas fa-pen-fancy"></i> Message (Part 3) <span style="color:var(--text-light);font-weight:400;font-size:0.7rem;">(optional)</span></label>
+                        <textarea id="devotionalMessage3" rows="2" placeholder="Additional message (optional)">${escapeHtml(devotional?.message3 || '')}</textarea>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label><i class="fas fa-hands-praying"></i> Prayer *</label>
+                        <textarea id="devotionalPrayer" rows="3" required placeholder="Enter a prayer">${escapeHtml(devotional?.prayer || '')}</textarea>
+                    </div>
+                    
+                    <div class="checkbox-group">
+                        <input type="checkbox" id="devotionalPublished" ${devotional?.published !== false ? 'checked' : ''}>
+                        <label><i class="fas fa-globe"></i> Publish this devotional</label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn-secondary modal-close-btn">Cancel</button>
+                    <button type="submit" class="btn-gold"><i class="fas fa-save"></i> ${devotional ? 'Update' : 'Save'}</button>
+                </div>
+            </form>
+        </div>
+    `;
+    document.body.appendChild(modal);
+    
+    document.getElementById('devotionalForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const submitBtn = e.target.querySelector('[type="submit"]');
+        const originalText = submitBtn.innerHTML;
+        submitBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Saving...';
+        submitBtn.disabled = true;
+        
+        const id = document.getElementById('devotionalId').value;
+        const dateValue = document.getElementById('devotionalDate').value;
+        const data = {
+            date: dateValue ? new Date(dateValue).toISOString() : new Date().toISOString(),
+            verse: document.getElementById('devotionalVerse').value.trim(),
+            verseRef: document.getElementById('devotionalRef').value.trim(),
+            message: document.getElementById('devotionalMessage').value.trim(),
+            message2: document.getElementById('devotionalMessage2').value.trim(),
+            message3: document.getElementById('devotionalMessage3').value.trim(),
+            prayer: document.getElementById('devotionalPrayer').value.trim(),
+            published: document.getElementById('devotionalPublished').checked,
+            updatedAt: new Date().toISOString()
+        };
+        
+        try {
+            if (!id) {
+                data.createdAt = new Date().toISOString();
+                await addDoc(collection(db, "devotionals"), data);
+                showToast("📖 Devotional saved successfully!", 'success');
+            } else {
+                await updateDoc(doc(db, "devotionals", id), data);
+                showToast("📝 Devotional updated successfully!", 'success');
+            }
+            modal.remove();
+        } catch (error) {
+            showToast("Error: " + error.message, 'error');
+            submitBtn.innerHTML = originalText;
+            submitBtn.disabled = false;
+        }
+    });
+    
+    modal.querySelectorAll('.modal-close, .modal-close-btn').forEach(btn => btn.addEventListener('click', () => modal.remove()));
+}
+
+// ==================== PIN RESET FUNCTION ====================
+async function resetMemberPIN(memberId) {
+    const member = membersList.find(m => m.id === memberId);
+    if (!member) {
+        showToast("Member not found", 'error');
+        return;
+    }
+    
+    const newPin = String(Math.floor(1000 + Math.random() * 9000));
+    
+    const confirmReset = confirm(
+        `Reset PIN for ${member.fullName}?\n\n` +
+        `Their current PIN will be replaced with: ${newPin}\n\n` +
+        `They can use this to login and then change it in their profile.`
+    );
+    
+    if (!confirmReset) return;
+    
+    try {
+        await updateDoc(doc(db, "members", memberId), {
+            pin: newPin,
+            pinResetAt: new Date().toISOString(),
+            pinResetBy: currentUser?.email
+        });
+        
+        try {
+            await addDoc(collection(db, "notifications"), {
+                title: "PIN Reset",
+                message: `Your PIN has been reset by admin. New PIN: ${newPin}`,
+                memberId: memberId,
+                type: 'pin_reset',
+                read: false,
+                createdAt: new Date().toISOString()
+            });
+        } catch (notifError) {
+            console.error("Could not create notification:", notifError);
+        }
+        
+        showToast(`✅ PIN for ${member.fullName} has been reset`, 'success');
+        showPinModal(member.fullName, newPin);
+        renderMembersPage();
+        renderDashboardPage();
+        if (activeTab === 'pending') renderPendingApprovalsPage();
+        
+    } catch (error) {
+        console.error("Error resetting PIN:", error);
+        showToast("Error resetting PIN: " + error.message, 'error');
+    }
+}
+
+function showPinModal(memberName, newPin) {
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+        <div class="modal-container" style="max-width: 420px;">
+            <div class="modal-header" style="background: linear-gradient(135deg, #e65100, #bf360c);">
+                <h3><i class="fas fa-key"></i> PIN Reset Successful</h3>
+                <button class="modal-close">&times;</button>
+            </div>
+            <div class="modal-body" style="text-align: center;">
+                <div style="margin-bottom: 1.5rem;">
+                    <div style="width: 72px; height: 72px; background: rgba(201, 160, 61, 0.15); border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto;">
+                        <i class="fas fa-check-circle" style="font-size: 2.5rem; color: #2e7d32;"></i>
+                    </div>
+                </div>
+                <p style="color: var(--text-light, #a0a0b8); margin-bottom: 0.5rem;">New PIN for</p>
+                <h4 style="color: var(--text, #e0e0e0); margin-bottom: 1rem;">${escapeHtml(memberName)}</h4>
+                <div class="pin-display">
+                    <span class="pin-number">${newPin}</span>
+                </div>
+                <p style="font-size: 0.8rem; color: var(--text-light, #a0a0b8); margin-top: 0.75rem;">
+                    <i class="fas fa-info-circle"></i> Member can use this PIN to login and change it later
+                </p>
+                <div class="pin-actions">
+                    <button id="copyPinBtn" class="btn-copy">
+                        <i class="fas fa-copy"></i> Copy PIN
+                    </button>
+                    <button id="closePinModalBtn" class="btn-done">
+                        <i class="fas fa-check"></i> Done
+                    </button>
+                </div>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(modal);
+    
+    document.getElementById('copyPinBtn')?.addEventListener('click', () => {
+        navigator.clipboard.writeText(newPin).then(() => {
+            showToast("📋 PIN copied to clipboard!", 'success');
+        }).catch(() => {
+            const textArea = document.createElement('textarea');
+            textArea.value = newPin;
+            document.body.appendChild(textArea);
+            textArea.select();
+            document.execCommand('copy');
+            textArea.remove();
+            showToast("📋 PIN copied to clipboard!", 'success');
+        });
+    });
+    
+    document.getElementById('closePinModalBtn')?.addEventListener('click', () => modal.remove());
+    modal.querySelector('.modal-close')?.addEventListener('click', () => modal.remove());
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) modal.remove();
+    });
+}
+
+// ==================== BULK APPROVAL ====================
+async function bulkApproveMembers() {
+    const membersToApprove = Array.from(selectedPendingMembers);
+    if (membersToApprove.length === 0) {
+        showToast("No members selected for approval", 'warning');
+        return;
+    }
+    
+    if (!confirm(`Are you sure you want to approve ${membersToApprove.length} member(s)?`)) return;
+    
+    let successCount = 0;
+    let errorCount = 0;
+    
+    for (const memberId of membersToApprove) {
+        const member = membersList.find(m => m.id === memberId);
+        if (!member) continue;
+        
+        try {
+            await updateDoc(doc(db, "members", memberId), {
+                approvalStatus: 'approved',
+                approvedAt: new Date().toISOString(),
+                approvedBy: currentUser?.email,
+                approvalNote: `Bulk approved by ${currentUser?.email}`
+            });
+            await addApprovalNotification(member, 'approved', 'Bulk approval');
+            successCount++;
+        } catch (error) {
+            console.error(`Error approving ${member.fullName}:`, error);
+            errorCount++;
+        }
+    }
+    
+    selectedPendingMembers.clear();
+    showToast(`✅ Approved ${successCount} member(s) successfully${errorCount > 0 ? ` (${errorCount} failed)` : ''}`, 
+              errorCount > 0 ? 'warning' : 'success');
+    
+    renderMembersPage();
+    renderDashboardPage();
+    if (activeTab === 'pending') renderPendingApprovalsPage();
+    updatePendingBadge();
+}
+
+async function bulkRejectMembers() {
+    const membersToReject = Array.from(selectedPendingMembers);
+    if (membersToReject.length === 0) {
+        showToast("No members selected for rejection", 'warning');
+        return;
+    }
+    
+    const reason = prompt(`Please provide a reason for rejecting ${membersToReject.length} member(s):`);
+    if (!reason || reason.trim() === '') {
+        showToast("A reason is required for rejection", 'warning');
+        return;
+    }
+    
+    if (!confirm(`Are you sure you want to REJECT ${membersToReject.length} member(s)?`)) return;
+    
+    let successCount = 0;
+    let errorCount = 0;
+    
+    for (const memberId of membersToReject) {
+        const member = membersList.find(m => m.id === memberId);
+        if (!member) continue;
+        
+        try {
+            await updateDoc(doc(db, "members", memberId), {
+                approvalStatus: 'rejected',
+                rejectionReason: reason,
+                rejectedAt: new Date().toISOString(),
+                rejectedBy: currentUser?.email
+            });
+            await addApprovalNotification(member, 'rejected', reason);
+            successCount++;
+        } catch (error) {
+            console.error(`Error rejecting ${member.fullName}:`, error);
+            errorCount++;
+        }
+    }
+    
+    selectedPendingMembers.clear();
+    showToast(`❌ Rejected ${successCount} member(s)${errorCount > 0 ? ` (${errorCount} failed)` : ''}`, 
+              errorCount > 0 ? 'warning' : 'success');
+    
+    renderMembersPage();
+    renderDashboardPage();
+    if (activeTab === 'pending') renderPendingApprovalsPage();
+    updatePendingBadge();
+}
+
+// ==================== MEMBERS LISTENER ====================
+function setupMembersListener() {
+    if (unsubscribeMembers) unsubscribeMembers();
+    
+    if (!currentUserData) {
+        console.log("Waiting for user data before setting up members listener");
+        return;
+    }
+    
+    try {
+        const membersRef = collection(db, "members");
+        const q = query(membersRef, orderBy("createdAt", "desc"));
+        
+        unsubscribeMembers = onSnapshot(q, async (snapshot) => {
+            const previousIds = new Set(membersList.map(m => m.id));
+            
+            snapshot.docChanges().forEach((change) => {
+                if (change.type === "added") {
+                    const newMember = { id: change.doc.id, ...change.doc.data() };
+                    if (!previousIds.has(change.doc.id) && currentUserData) {
+                        const createdAt = newMember.createdAt ? new Date(newMember.createdAt) : null;
+                        const tenSecondsAgo = new Date(Date.now() - 10 * 1000);
+                        if (createdAt && createdAt > tenSecondsAgo) {
+                            addDoc(collection(db, "notifications"), {
+                                title: "New Member Registration",
+                                message: `${newMember.fullName} has registered and is awaiting approval.`,
+                                memberId: newMember.id,
+                                type: 'approval_needed',
+                                read: false,
+                                createdAt: new Date().toISOString()
+                            }).catch(err => console.error("Error adding notification:", err));
+                        }
+                    }
+                }
+            });
+            
+            membersList = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+            updatePendingBadge();
+            
+            if (activeTab === 'members') renderMembersPage();
+            else if (activeTab === 'dashboard') renderDashboardPage();
+            else if (activeTab === 'pending') renderPendingApprovalsPage();
+        }, (error) => {
+            console.error("Members listener error:", error);
+            safeLoadMembers();
+        });
+    } catch (error) {
+        console.error("Failed to setup members listener:", error);
+        safeLoadMembers();
+    }
+}
+
+// ==================== PIN RESET REQUESTS MANAGEMENT ====================
+function setupPinResetRequestsListener() {
+    if (unsubscribePinResetRequests) unsubscribePinResetRequests();
+    
+    try {
+        const requestsRef = collection(db, "pinResetRequests");
+        const q = query(requestsRef, orderBy("createdAt", "desc"));
+        
+        unsubscribePinResetRequests = onSnapshot(q, (snapshot) => {
+            pinResetRequests = [];
+            snapshot.forEach(doc => {
+                pinResetRequests.push({ id: doc.id, ...doc.data() });
+            });
+            updatePinResetBadge();
+            if (activeTab === 'pinresetrequests') {
+                renderPinResetRequestsPage();
+            }
+        }, (error) => {
+            console.error("PIN Reset Requests listener error:", error);
+            safeLoadPinResetRequests();
+        });
+    } catch (error) {
+        console.error("Failed to setup PIN reset requests listener:", error);
+        safeLoadPinResetRequests();
+    }
+}
+
+function updatePinResetBadge() {
+    const pendingRequests = pinResetRequests.filter(r => r.status === 'pending').length;
+    const badge = document.getElementById('pinResetBadge');
+    if (badge) {
+        badge.textContent = pendingRequests;
+        badge.style.display = pendingRequests > 0 ? 'inline-block' : 'none';
+    }
+    updateNotificationBadge();
+}
+
+function renderPinResetRequestsPage() {
+    const container = document.getElementById('tabContent');
+    if (!container) return;
+    
+    const pendingRequests = pinResetRequests.filter(r => r.status === 'pending');
+    const processedRequests = pinResetRequests.filter(r => r.status !== 'pending');
+    
+    container.innerHTML = `
+        <div class="action-bar">
+            <h3 style="color: var(--gold);"><i class="fas fa-key"></i> PIN Reset Requests</h3>
+            <span style="margin-left: auto; color: var(--text-light); font-size: 0.85rem;">
+                ${pendingRequests.length} pending request${pendingRequests.length !== 1 ? 's' : ''}
+            </span>
+        </div>
+        
+        ${pendingRequests.length > 0 ? `
+            <div class="table-container" style="margin-bottom: 2rem;">
+                <div style="padding: 0.75rem 1rem; background: rgba(230, 81, 0, 0.08); border-bottom: 1px solid var(--border);">
+                    <h4 style="color: #e65100;"><i class="fas fa-clock"></i> Pending Requests</h4>
+                </div>
+                <div class="table-responsive">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Requested By</th>
+                                <th>Phone</th>
+                                <th>Member Name</th>
+                                <th>Date</th>
+                                <th>Message</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${pendingRequests.map(req => `
+                                <tr class="pin-request-row" data-id="${req.id}">
+                                    <td><strong>${escapeHtml(req.requestedBy || req.memberName || '—')}</strong></td>
+                                    <td><a href="tel:${escapeHtml(req.requestedPhone || req.memberPhone)}" class="phone-link">${escapeHtml(req.requestedPhone || req.memberPhone)}</a></td>
+                                    <td>${escapeHtml(req.memberName || '—')}</td>
+                                    <td>${req.createdAt ? new Date(req.createdAt).toLocaleString() : '—'}</td>
+                                    <td>${req.additionalMessage ? escapeHtml(req.additionalMessage.substring(0, 50)) + (req.additionalMessage.length > 50 ? '...' : '') : '—'}</td>
+                                    <td class="action-buttons-cell">
+                                        <button class="action-btn reset-pin-request" data-id="${req.id}" title="Reset PIN" style="color: #2e7d32;">
+                                            <i class="fas fa-key"></i> Reset PIN
+                                        </button>
+                                        <button class="action-btn reject-request" data-id="${req.id}" title="Reject" style="color: #c62828;">
+                                            <i class="fas fa-times"></i> Reject
+                                        </button>
+                                    </td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        ` : `
+            <div class="empty-state" style="margin-bottom: 2rem;">
+                <i class="fas fa-check-circle" style="color: #2e7d32;"></i>
+                <h3>No Pending Requests</h3>
+                <p>All PIN reset requests have been processed.</p>
+            </div>
+        `}
+        
+        ${processedRequests.length > 0 ? `
+            <div class="table-container">
+                <div style="padding: 0.75rem 1rem; background: rgba(46, 125, 50, 0.05); border-bottom: 1px solid var(--border);">
+                    <h4 style="color: #2e7d32;"><i class="fas fa-history"></i> Processed Requests</h4>
+                </div>
+                <div class="table-responsive">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Requested By</th>
+                                <th>Phone</th>
+                                <th>Status</th>
+                                <th>Date</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${processedRequests.map(req => `
+                                <tr>
+                                    <td>${escapeHtml(req.requestedBy || req.memberName || '—')}</td>
+                                    <td>${escapeHtml(req.requestedPhone || req.memberPhone)}</td>
+                                    <td>
+                                        <span class="status-badge ${req.status === 'completed' ? 'status-paid' : 'status-pending'}">
+                                            ${req.status === 'completed' ? '✓ Completed' : '✗ Rejected'}
+                                        </span>
+                                    </td>
+                                    <td>${req.updatedAt ? new Date(req.updatedAt).toLocaleString() : '—'}</td>
+                                    <td class="action-buttons-cell">
+                                        <button class="action-btn view-request" data-id="${req.id}" title="View Details">
+                                            <i class="fas fa-eye"></i>
+                                        </button>
+                                    </td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        ` : ''}
+    `;
+    
+    document.querySelectorAll('.reset-pin-request').forEach(btn => {
+        btn.addEventListener('click', () => processPinResetRequest(btn.dataset.id, 'approve'));
+    });
+    document.querySelectorAll('.reject-request').forEach(btn => {
+        btn.addEventListener('click', () => processPinResetRequest(btn.dataset.id, 'reject'));
+    });
+    document.querySelectorAll('.view-request').forEach(btn => {
+        btn.addEventListener('click', () => showPinResetRequestDetail(btn.dataset.id));
+    });
+}
+
+async function processPinResetRequest(requestId, action) {
+    const request = pinResetRequests.find(r => r.id === requestId);
+    if (!request) {
+        showToast("Request not found", 'error');
+        return;
+    }
+    
+    if (action === 'approve') {
+        const newPin = String(Math.floor(1000 + Math.random() * 9000));
+        
+        const confirmReset = confirm(
+            `Reset PIN for ${request.memberName}?\n\n` +
+            `A new PIN will be generated: ${newPin}\n\n` +
+            `The member will be notified with their new PIN.`
+        );
+        
+        if (!confirmReset) return;
+        
+        try {
+            await updateDoc(doc(db, "members", request.memberId), {
+                pin: newPin,
+                pinResetAt: new Date().toISOString(),
+                pinResetBy: currentUser?.email || 'Admin',
+                pinResetRequestId: requestId
+            });
+            
+            await updateDoc(doc(db, "pinResetRequests", requestId), {
+                status: 'completed',
+                newPin: newPin,
+                processedBy: currentUser?.email || 'Admin',
+                processedAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString()
+            });
+            
+            await addDoc(collection(db, "notifications"), {
+                title: "🔑 PIN Reset Completed",
+                message: `Your PIN has been reset by admin. New PIN: ${newPin}`,
+                memberId: request.memberId,
+                type: 'pin_reset_completed',
+                read: false,
+                createdAt: new Date().toISOString()
+            });
+            
+            showToast(`✅ PIN for ${request.memberName} has been reset to: ${newPin}`, 'success');
+            showPinModal(request.memberName, newPin);
+            renderPinResetRequestsPage();
+            updatePinResetBadge();
+            
+        } catch (error) {
+            console.error("Error resetting PIN:", error);
+            showToast("Error resetting PIN: " + error.message, 'error');
+        }
+        
+    } else if (action === 'reject') {
+        const reason = prompt(`Reject PIN reset request for ${request.memberName}?\n\nPlease provide a reason for rejection:`);
+        if (!reason || reason.trim() === '') {
+            showToast("A reason is required for rejection", 'warning');
+            return;
+        }
+        
+        if (!confirm(`Reject this PIN reset request?`)) return;
+        
+        try {
+            await updateDoc(doc(db, "pinResetRequests", requestId), {
+                status: 'rejected',
+                rejectionReason: reason,
+                processedBy: currentUser?.email || 'Admin',
+                processedAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString()
+            });
+            
+            await addDoc(collection(db, "notifications"), {
+                title: "❌ PIN Reset Rejected",
+                message: `Your PIN reset request was rejected. Reason: ${reason}`,
+                memberId: request.memberId,
+                type: 'pin_reset_rejected',
+                read: false,
+                createdAt: new Date().toISOString()
+            });
+            
+            showToast(`❌ PIN reset request for ${request.memberName} has been rejected.`, 'warning');
+            renderPinResetRequestsPage();
+            updatePinResetBadge();
+            
+        } catch (error) {
+            console.error("Error rejecting request:", error);
+            showToast("Error rejecting request: " + error.message, 'error');
+        }
+    }
+}
+
+function showPinResetRequestDetail(requestId) {
+    const request = pinResetRequests.find(r => r.id === requestId);
+    if (!request) return;
+    
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+        <div class="modal-container" style="max-width: 550px;">
+            <div class="modal-header" style="background: linear-gradient(135deg, #C9A03D, #A8842F); color: white;">
+                <h3><i class="fas fa-key"></i> PIN Reset Request Details</h3>
+                <button class="modal-close" style="color: white;">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div style="display: grid; gap: 1rem;">
+                    <div class="form-group">
+                        <label><i class="fas fa-user"></i> Requested By</label>
+                        <p><strong>${escapeHtml(request.requestedBy || '—')}</strong></p>
+                    </div>
+                    <div class="form-group">
+                        <label><i class="fas fa-phone"></i> Phone</label>
+                        <p><strong>${escapeHtml(request.requestedPhone || request.memberPhone)}</strong></p>
+                    </div>
+                    <div class="form-group">
+                        <label><i class="fas fa-user-tag"></i> Member</label>
+                        <p><strong>${escapeHtml(request.memberName || '—')}</strong></p>
+                    </div>
+                    <div class="form-group">
+                        <label><i class="fas fa-calendar"></i> Requested At</label>
+                        <p>${request.createdAt ? new Date(request.createdAt).toLocaleString() : '—'}</p>
+                    </div>
+                    ${request.additionalMessage ? `
+                        <div class="form-group">
+                            <label><i class="fas fa-comment"></i> Additional Message</label>
+                            <p style="background: rgba(255,255,255,0.03); padding: 0.75rem; border-radius: 8px;">${escapeHtml(request.additionalMessage)}</p>
+                        </div>
+                    ` : ''}
+                    <div class="form-group">
+                        <label><i class="fas fa-info-circle"></i> Status</label>
+                        <p>
+                            <span class="status-badge ${request.status === 'pending' ? 'status-pending' : request.status === 'completed' ? 'status-paid' : 'status-rejected'}">
+                                ${request.status === 'pending' ? '⏳ Pending' : 
+                                  request.status === 'completed' ? '✓ Completed' : '✗ Rejected'}
+                            </span>
+                        </p>
+                    </div>
+                    ${request.status === 'completed' && request.newPin ? `
+                        <div class="form-group" style="background: rgba(46, 125, 50, 0.05); padding: 1rem; border-radius: 12px; text-align: center;">
+                            <label style="color: #2e7d32;"><i class="fas fa-key"></i> New PIN</label>
+                            <p style="font-size: 2rem; font-weight: 700; letter-spacing: 8px; color: #C9A03D; font-family: monospace;">${request.newPin}</p>
+                        </div>
+                    ` : ''}
+                    ${request.status === 'rejected' && request.rejectionReason ? `
+                        <div class="form-group">
+                            <label><i class="fas fa-exclamation-triangle"></i> Rejection Reason</label>
+                            <p style="color: #c62828;">${escapeHtml(request.rejectionReason)}</p>
+                        </div>
+                    ` : ''}
+                    ${request.processedBy ? `
+                        <div class="form-group">
+                            <label><i class="fas fa-user-cog"></i> Processed By</label>
+                            <p>${escapeHtml(request.processedBy)}</p>
+                        </div>
+                    ` : ''}
+                    ${request.processedAt ? `
+                        <div class="form-group">
+                            <label><i class="fas fa-clock"></i> Processed At</label>
+                            <p>${new Date(request.processedAt).toLocaleString()}</p>
+                        </div>
+                    ` : ''}
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn-secondary modal-close-btn">Close</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(modal);
+    modal.querySelectorAll('.modal-close, .modal-close-btn').forEach(btn => btn.addEventListener('click', () => modal.remove()));
+}
+
+// ==================== GET FILTERED MEMBERS ====================
+function getFilteredMembers() {
+    let filtered = [...membersList];
+    
+    if (searchQuery) {
+        const queryLower = searchQuery.toLowerCase();
+        filtered = filtered.filter(m => 
+            m.fullName?.toLowerCase().includes(queryLower) ||
+            m.contact?.toLowerCase().includes(queryLower) ||
+            m.email?.toLowerCase().includes(queryLower)
+        );
+    }
+    
+    if (filterType !== 'all') {
+        filtered = filtered.filter(m => m.type === filterType);
+    }
+    
+    if (filterApproval !== 'all') {
+        filtered = filtered.filter(m => m.approvalStatus === filterApproval);
+    }
+    
+    if (currentUserData?.role === 'super_admin' && filterBranch !== 'all') {
+        filtered = filtered.filter(m => m.branchId === filterBranch);
+    } else if (currentUserData?.role !== 'super_admin' && currentUserData?.branchId) {
+        filtered = filtered.filter(m => m.branchId === currentUserData.branchId);
+    }
+    
+    if (filterPayment !== 'all') {
+        filtered = filtered.filter(m => m.paymentStatus === (filterPayment === 'paid'));
+    }
+    
+    filtered.sort((a, b) => {
+        let aVal, bVal;
+        if (sortBy === 'name') {
+            aVal = (a.fullName || '').toLowerCase();
+            bVal = (b.fullName || '').toLowerCase();
+        } else if (sortBy === 'createdAt') {
+            aVal = a.createdAt || '';
+            bVal = b.createdAt || '';
+        } else {
+            aVal = a.type || '';
+            bVal = b.type || '';
+        }
+        
+        if (sortOrder === 'asc') {
+            return aVal > bVal ? 1 : -1;
+        } else {
+            return aVal < bVal ? 1 : -1;
+        }
+    });
+    
+    return filtered;
+}
+
+// ==================== PENDING APPROVALS PAGE ====================
+function renderPendingApprovalsPage() {
+    const container = document.getElementById('tabContent');
+    if (!container) return;
+    
+    const pendingMembers = membersList.filter(m => m.approvalStatus === 'pending');
+    const hasPending = pendingMembers.length > 0;
+    
+    container.innerHTML = `
+        <div class="pending-actions-bar">
+            <div class="select-all-checkbox">
+                <input type="checkbox" id="selectAllPending" ${selectedPendingMembers.size === pendingMembers.length && pendingMembers.length > 0 ? 'checked' : ''}>
+                <label>Select All</label>
+            </div>
+            <div class="bulk-actions">
+                <button id="bulkApproveBtn" class="bulk-approve-btn" ${pendingMembers.length === 0 ? 'disabled' : ''}>
+                    <i class="fas fa-check-circle"></i> Bulk Approve (${selectedPendingMembers.size})
+                </button>
+                <button id="bulkRejectBtn" class="bulk-reject-btn" ${pendingMembers.length === 0 ? 'disabled' : ''}>
+                    <i class="fas fa-times-circle"></i> Bulk Reject (${selectedPendingMembers.size})
+                </button>
+            </div>
+        </div>
+        <div id="pendingMembersList">
+            ${!hasPending ? `
+                <div class="pending-empty">
+                    <i class="fas fa-check-circle"></i>
+                    <h3>No Pending Approvals</h3>
+                    <p>All member registrations have been processed.</p>
+                </div>
+            ` : ''}
+            ${pendingMembers.map(member => `
+                <div class="pending-card ${selectedPendingMembers.has(member.id) ? 'selected' : ''}" data-id="${member.id}">
+                    <div class="pending-info">
+                        <input type="checkbox" class="pending-checkbox" data-id="${member.id}" ${selectedPendingMembers.has(member.id) ? 'checked' : ''}>
+                        <div class="pending-avatar">
+                            <i class="fas fa-user fa-2x"></i>
+                        </div>
+                        <div class="pending-details">
+                            <h4>${escapeHtml(member.fullName)}</h4>
+                            <p><i class="fas fa-phone"></i> ${escapeHtml(member.contact)}</p>
+                            <p><i class="fas fa-envelope"></i> ${escapeHtml(member.email || 'No email provided')}</p>
+                            <p><i class="fas fa-calendar"></i> Registered: ${member.createdAt ? new Date(member.createdAt).toLocaleDateString() : 'Recently'}</p>
+                            <p><i class="fas fa-tag"></i> ${member.type === 'regular' ? 'Regular Member' : 'Distant Member'} | Branch: ${escapeHtml(member.branchName || 'Main Church')}</p>
+                        </div>
+                    </div>
+                    <div class="pending-actions">
+                        <button class="view-single-btn" data-id="${member.id}" title="View Details">
+                            <i class="fas fa-eye"></i> View
+                        </button>
+                        <button class="approve-single-btn" data-id="${member.id}" title="Approve">
+                            <i class="fas fa-check-circle"></i> Approve
+                        </button>
+                        <button class="reject-single-btn" data-id="${member.id}" title="Reject">
+                            <i class="fas fa-times-circle"></i> Reject
+                        </button>
+                    </div>
+                </div>
+            `).join('')}
+        </div>
+    `;
+    
+    document.querySelectorAll('.pending-checkbox').forEach(checkbox => {
+        checkbox.addEventListener('change', (e) => {
+            const memberId = checkbox.dataset.id;
+            if (checkbox.checked) {
+                selectedPendingMembers.add(memberId);
+            } else {
+                selectedPendingMembers.delete(memberId);
+            }
+            const card = document.querySelector(`.pending-card[data-id="${memberId}"]`);
+            if (card) card.classList.toggle('selected', checkbox.checked);
+            
+            const count = selectedPendingMembers.size;
+            const bulkApproveBtn = document.getElementById('bulkApproveBtn');
+            const bulkRejectBtn = document.getElementById('bulkRejectBtn');
+            if (bulkApproveBtn) bulkApproveBtn.innerHTML = `<i class="fas fa-check-circle"></i> Bulk Approve (${count})`;
+            if (bulkRejectBtn) bulkRejectBtn.innerHTML = `<i class="fas fa-times-circle"></i> Bulk Reject (${count})`;
+            
+            const selectAll = document.getElementById('selectAllPending');
+            if (selectAll) {
+                const allCheckboxes = document.querySelectorAll('.pending-checkbox');
+                selectAll.checked = allCheckboxes.length > 0 && Array.from(allCheckboxes).every(cb => cb.checked);
+            }
+        });
+    });
+    
+    const selectAllCheckbox = document.getElementById('selectAllPending');
+    if (selectAllCheckbox) {
+        selectAllCheckbox.addEventListener('change', (e) => {
+            const isChecked = e.target.checked;
+            document.querySelectorAll('.pending-checkbox').forEach(checkbox => {
+                checkbox.checked = isChecked;
+                const memberId = checkbox.dataset.id;
+                if (isChecked) {
+                    selectedPendingMembers.add(memberId);
+                } else {
+                    selectedPendingMembers.delete(memberId);
+                }
+                const card = document.querySelector(`.pending-card[data-id="${memberId}"]`);
+                if (card) card.classList.toggle('selected', isChecked);
+            });
+            const count = selectedPendingMembers.size;
+            const bulkApproveBtn = document.getElementById('bulkApproveBtn');
+            const bulkRejectBtn = document.getElementById('bulkRejectBtn');
+            if (bulkApproveBtn) bulkApproveBtn.innerHTML = `<i class="fas fa-check-circle"></i> Bulk Approve (${count})`;
+            if (bulkRejectBtn) bulkRejectBtn.innerHTML = `<i class="fas fa-times-circle"></i> Bulk Reject (${count})`;
+        });
+    }
+    
+    document.getElementById('bulkApproveBtn')?.addEventListener('click', bulkApproveMembers);
+    document.getElementById('bulkRejectBtn')?.addEventListener('click', bulkRejectMembers);
+    
+    document.querySelectorAll('.approve-single-btn').forEach(btn => {
+        btn.addEventListener('click', () => approveMember(btn.dataset.id));
+    });
+    document.querySelectorAll('.reject-single-btn').forEach(btn => {
+        btn.addEventListener('click', () => rejectMember(btn.dataset.id));
+    });
+    document.querySelectorAll('.view-single-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const member = membersList.find(m => m.id === btn.dataset.id);
+            if (member) showMemberDetail(member.id);
+        });
+    });
+}
+
+// ==================== EXPORT FUNCTIONS ====================
+function exportToCSV() {
+    const filtered = getFilteredMembers();
+    const headers = ['Full Name', 'Phone', 'Email', 'Occupation', 'Type', 'Approval Status', 'Payment Status', 'Branch', 'Registration Date'];
+    const rows = filtered.map(m => [
+        m.fullName,
+        m.contact,
+        m.email || '',
+        m.occupation || '',
+        m.type === 'regular' ? 'Regular' : 'Distant',
+        m.approvalStatus === 'approved' ? 'Approved' : (m.approvalStatus === 'pending' ? 'Pending' : 'Rejected'),
+        m.paymentStatus ? 'Paid' : 'Pending',
+        m.branchName || 'Main Church',
+        m.createdAt ? new Date(m.createdAt).toLocaleDateString() : ''
+    ]);
+    
+    const csvContent = [headers, ...rows].map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob(["\uFEFF" + csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    link.href = url;
+    link.setAttribute('download', `members_${new Date().toISOString().slice(0,19)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast("CSV exported successfully");
+}
+
+function exportToPDF() {
+    const element = document.getElementById('membersTableContainer');
+    if (!element) return;
+    
+    const opt = {
+        margin: [0.5, 0.5, 0.5, 0.5],
+        filename: `members_${new Date().toISOString().slice(0,19)}.pdf`,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2, letterRendering: true },
+        jsPDF: { unit: 'in', format: 'a4', orientation: 'portrait' }
+    };
+    html2pdf().set(opt).from(element).save();
+    showToast("PDF exported successfully");
+}
+
+function printMembers() {
+    const originalTitle = document.title;
+    document.title = 'MCG Youth Fellowship - Members List';
+    window.print();
+    document.title = originalTitle;
+}
+
+// ==================== DASHBOARD PAGE ====================
+function renderDashboardPage() {
+    const container = document.getElementById('tabContent');
+    if (!container) return;
+    
+    const stats = {
+        total: membersList.length,
+        regular: membersList.filter(m => m.type === 'regular').length,
+        distant: membersList.filter(m => m.type === 'distant').length,
+        paid: membersList.filter(m => m.paymentStatus === true).length,
+        pending: membersList.filter(m => m.paymentStatus === false).length,
+        pendingApproval: membersList.filter(m => m.approvalStatus === 'pending').length,
+        approved: membersList.filter(m => m.approvalStatus === 'approved').length,
+        rejected: membersList.filter(m => m.approvalStatus === 'rejected').length,
+        branches: branchesList.length,
+        admins: adminsList.length,
+        announcements: announcements.length,
+        devotionals: devotionals.length
+    };
+    
+    container.innerHTML = `
+        <div class="dashboard-stats">
+            <div class="stat-card-large">
+                <div class="stat-icon-large"><i class="fas fa-users"></i></div>
+                <div class="stat-value-large">${stats.total}</div>
+                <div class="stat-label-large">Total Members</div>
+            </div>
+            <div class="stat-card-large" id="pendingApprovalCard" style="cursor: pointer;">
+                <div class="stat-icon-large" style="background: rgba(230, 81, 0, 0.1);">
+                    <i class="fas fa-hourglass-half" style="color: #e65100;"></i>
+                </div>
+                <div class="stat-value-large" style="color: #e65100;">${stats.pendingApproval}</div>
+                <div class="stat-label-large">Pending Approval</div>
+                <p style="font-size: 0.7rem; margin-top: 0.5rem; color: #C9A03D;">Click to review →</p>
+            </div>
+            <div class="stat-card-large">
+                <div class="stat-icon-large"><i class="fas fa-check-circle" style="color: #2e7d32;"></i></div>
+                <div class="stat-value-large" style="color: #2e7d32;">${stats.approved}</div>
+                <div class="stat-label-large">Approved Members</div>
+            </div>
+            <div class="stat-card-large">
+                <div class="stat-icon-large"><i class="fas fa-times-circle" style="color: #c62828;"></i></div>
+                <div class="stat-value-large" style="color: #c62828;">${stats.rejected}</div>
+                <div class="stat-label-large">Rejected</div>
+            </div>
+            <div class="stat-card-large">
+                <div class="stat-icon-large"><i class="fas fa-coins"></i></div>
+                <div class="stat-value-large">${stats.paid}</div>
+                <div class="stat-label-large">Paid Registration</div>
+            </div>
+            <div class="stat-card-large">
+                <div class="stat-icon-large"><i class="fas fa-bullhorn"></i></div>
+                <div class="stat-value-large">${stats.announcements}</div>
+                <div class="stat-label-large">Announcements</div>
+            </div>
+            <div class="stat-card-large">
+                <div class="stat-icon-large"><i class="fas fa-bible"></i></div>
+                <div class="stat-value-large">${stats.devotionals}</div>
+                <div class="stat-label-large">Devotionals</div>
+            </div>
+            <div class="stat-card-large">
+                <div class="stat-icon-large"><i class="fas fa-sitemap"></i></div>
+                <div class="stat-value-large">${stats.branches}</div>
+                <div class="stat-label-large">Branches</div>
+            </div>
+        </div>
+    `;
+    
+    document.getElementById('pendingApprovalCard')?.addEventListener('click', () => {
+        activeTab = 'pending';
+        document.querySelectorAll('.nav-item').forEach(nav => nav.classList.remove('active'));
+        document.querySelector('.nav-item[data-tab="pending"]').classList.add('active');
+        document.getElementById('pageTitle').innerHTML = 'Pending Approvals';
+        renderPendingApprovalsPage();
+    });
+}
+
+// ==================== MEMBERS PAGE ====================
+function renderMembersPage() {
+    const container = document.getElementById('tabContent');
+    if (!container) return;
+    
+    const filteredMembers = getFilteredMembers();
+    const totalPages = Math.ceil(filteredMembers.length / itemsPerPage);
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    const paginatedMembers = filteredMembers.slice(startIndex, startIndex + itemsPerPage);
+    
+    const branchFilterHtml = currentUserData?.role === 'super_admin' ? `
+        <div class="filter-group">
+            <select id="branchFilter">
+                <option value="all" ${filterBranch === 'all' ? 'selected' : ''}>All Branches</option>
+                ${branchesList.map(b => `<option value="${b.id}" ${filterBranch === b.id ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}
+            </select>
+        </div>
+    ` : '';
+    
+    container.innerHTML = `
+        <div class="members-action-bar">
+            <div class="action-buttons-group">
+                <button id="addMemberBtn" class="btn-gold"><i class="fas fa-plus"></i> Add Member</button>
+                <button id="importCSVBtn" class="btn-outline"><i class="fas fa-upload"></i> Import CSV</button>
+                <button id="customFieldsBtn" class="btn-outline"><i class="fas fa-cog"></i> Custom Fields</button>
+            </div>
+            <div class="export-buttons">
+                <button id="exportCSVBtn" class="btn-outline"><i class="fas fa-file-csv"></i> CSV</button>
+                <button id="exportPDFBtn" class="btn-outline"><i class="fas fa-file-pdf"></i> PDF</button>
+                <button id="printBtn" class="btn-outline"><i class="fas fa-print"></i> Print</button>
+            </div>
+        </div>
+        
+        <div class="filters-bar">
+            <div class="filters-row">
+                <div class="filter-group search-group">
+                    <input type="text" id="searchInput" placeholder="🔍 Search by name, phone or email..." value="${escapeHtml(searchQuery)}">
+                </div>
+                <div class="filter-group">
+                    <select id="typeFilter">
+                        <option value="all" ${filterType === 'all' ? 'selected' : ''}>All Types</option>
+                        <option value="regular" ${filterType === 'regular' ? 'selected' : ''}>Regular</option>
+                        <option value="distant" ${filterType === 'distant' ? 'selected' : ''}>Distant</option>
+                    </select>
+                </div>
+                ${branchFilterHtml}
+                <div class="filter-group">
+                    <select id="approvalFilter">
+                        <option value="all" ${filterApproval === 'all' ? 'selected' : ''}>All Status</option>
+                        <option value="pending" ${filterApproval === 'pending' ? 'selected' : ''}>Pending Approval</option>
+                        <option value="approved" ${filterApproval === 'approved' ? 'selected' : ''}>Approved</option>
+                        <option value="rejected" ${filterApproval === 'rejected' ? 'selected' : ''}>Rejected</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <select id="paymentFilter">
+                        <option value="all" ${filterPayment === 'all' ? 'selected' : ''}>All Payments</option>
+                        <option value="paid" ${filterPayment === 'paid' ? 'selected' : ''}>Paid</option>
+                        <option value="pending" ${filterPayment === 'pending' ? 'selected' : ''}>Pending</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <select id="sortBy">
+                        <option value="name" ${sortBy === 'name' ? 'selected' : ''}>Sort by Name</option>
+                        <option value="createdAt" ${sortBy === 'createdAt' ? 'selected' : ''}>Sort by Date</option>
+                        <option value="type" ${sortBy === 'type' ? 'selected' : ''}>Sort by Type</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <select id="sortOrder">
+                        <option value="asc" ${sortOrder === 'asc' ? 'selected' : ''}>Ascending</option>
+                        <option value="desc" ${sortOrder === 'desc' ? 'selected' : ''}>Descending</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+        
+        <div id="membersTableContainer" class="table-container">
+            <div class="table-responsive">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Member</th>
+                            <th>Contact</th>
+                            <th class="hide-mobile">Type</th>
+                            <th class="hide-mobile">Approval</th>
+                            <th class="hide-mobile">Fee Status</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${paginatedMembers.map(m => `
+                            <tr class="member-row" data-id="${m.id}">
+                                <td data-label="Member">
+                                    <div class="member-name">${escapeHtml(m.fullName)}</div>
+                                    <div class="member-occupation">${escapeHtml(m.occupation || '')}</div>
+                                </td>
+                                <td data-label="Contact">
+                                    <a href="tel:${escapeHtml(m.contact)}" class="phone-link"><i class="fas fa-phone-alt"></i> ${escapeHtml(m.contact)}</a>
+                                    <div class="member-email">${escapeHtml(m.email || '')}</div>
+                                </td>
+                                <td data-label="Type" class="hide-mobile">
+                                    <span class="status-badge ${m.type === 'regular' ? 'status-regular' : 'status-distant'}">${m.type === 'regular' ? 'Regular' : 'Distant'}</span>
+                                </td>
+                                <td data-label="Approval" class="hide-mobile">
+                                    ${m.approvalStatus === 'approved' ? '<span class="status-badge status-paid"><i class="fas fa-check-circle"></i> Approved</span>' : 
+                                      m.approvalStatus === 'pending' ? '<span class="status-badge status-pending"><i class="fas fa-hourglass-half"></i> Pending</span>' :
+                                      '<span class="status-badge status-pending" style="background:#ffebee;color:#c62828;"><i class="fas fa-times-circle"></i> Rejected</span>'}
+                                </td>
+                                <td data-label="Fee Status" class="hide-mobile">
+                                    <span class="status-badge ${m.paymentStatus ? 'status-paid' : 'status-pending'}">
+                                        <i class="fas ${m.paymentStatus ? 'fa-check-circle' : 'fa-clock'}"></i> ${m.paymentStatus ? 'Paid' : 'Pending'}
+                                    </span>
+                                </td>
+                                <td data-label="Actions" class="action-buttons-cell">
+                                    <button class="action-btn view" data-id="${m.id}" title="View"><i class="fas fa-eye"></i></button>
+                                    <button class="action-btn edit" data-id="${m.id}" title="Edit"><i class="fas fa-edit"></i></button>
+                                    ${m.approvalStatus === 'pending' ? `
+                                        <button class="action-btn approve" data-id="${m.id}" title="Approve" style="color: #2e7d32;"><i class="fas fa-check-circle"></i></button>
+                                        <button class="action-btn reject" data-id="${m.id}" title="Reject" style="color: #c62828;"><i class="fas fa-times-circle"></i></button>
+                                    ` : ''}
+                                    <button class="action-btn reset-pin" data-id="${m.id}" title="Reset PIN" style="color: #e65100;"><i class="fas fa-key"></i></button>
+                                    <button class="action-btn delete" data-id="${m.id}" title="Delete"><i class="fas fa-trash"></i></button>
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+            ${filteredMembers.length === 0 ? '<div class="empty-state"><i class="fas fa-users-slash"></i><p>No members found.</p></div>' : ''}
+            ${filteredMembers.length > itemsPerPage ? `
+            <div class="pagination">
+                <button class="btn-outline" id="prevPageBtn" ${currentPage === 1 ? 'disabled' : ''}><i class="fas fa-chevron-left"></i> Previous</button>
+                <span>Page ${currentPage} of ${totalPages}</span>
+                <button class="btn-outline" id="nextPageBtn" ${currentPage === totalPages ? 'disabled' : ''}>Next <i class="fas fa-chevron-right"></i></button>
+            </div>
+            ` : ''}
+        </div>
+    `;
+    
+    attachMemberEvents();
+    attachFilterEvents();
+    attachExportEvents();
+    
+    document.getElementById('addMemberBtn')?.addEventListener('click', () => openMemberModal());
+    document.getElementById('importCSVBtn')?.addEventListener('click', () => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.csv';
+        input.onchange = (e) => handleCSVImport(e.target.files[0]);
+        input.click();
+    });
+    document.getElementById('customFieldsBtn')?.addEventListener('click', () => openCustomFieldsModal());
+}
+
+function attachFilterEvents() {
+    document.getElementById('searchInput')?.addEventListener('input', (e) => {
+        searchQuery = e.target.value;
+        currentPage = 1;
+        renderMembersPage();
+    });
+    document.getElementById('typeFilter')?.addEventListener('change', (e) => {
+        filterType = e.target.value;
+        currentPage = 1;
+        renderMembersPage();
+    });
+    document.getElementById('approvalFilter')?.addEventListener('change', (e) => {
+        filterApproval = e.target.value;
+        currentPage = 1;
+        renderMembersPage();
+    });
+    document.getElementById('paymentFilter')?.addEventListener('change', (e) => {
+        filterPayment = e.target.value;
+        currentPage = 1;
+        renderMembersPage();
+    });
+    if (currentUserData?.role === 'super_admin') {
+        document.getElementById('branchFilter')?.addEventListener('change', (e) => {
+            filterBranch = e.target.value;
+            currentPage = 1;
+            renderMembersPage();
+        });
+    }
+    document.getElementById('sortBy')?.addEventListener('change', (e) => {
+        sortBy = e.target.value;
+        renderMembersPage();
+    });
+    document.getElementById('sortOrder')?.addEventListener('change', (e) => {
+        sortOrder = e.target.value;
+        renderMembersPage();
+    });
+    document.getElementById('prevPageBtn')?.addEventListener('click', () => {
+        if (currentPage > 1) {
+            currentPage--;
+            renderMembersPage();
+        }
+    });
+    document.getElementById('nextPageBtn')?.addEventListener('click', () => {
+        const totalPages = Math.ceil(getFilteredMembers().length / itemsPerPage);
+        if (currentPage < totalPages) {
+            currentPage++;
+            renderMembersPage();
+        }
+    });
+}
+
+function attachExportEvents() {
+    document.getElementById('exportCSVBtn')?.addEventListener('click', exportToCSV);
+    document.getElementById('exportPDFBtn')?.addEventListener('click', exportToPDF);
+    document.getElementById('printBtn')?.addEventListener('click', printMembers);
+}
+
+function attachMemberEvents() {
+    document.querySelectorAll('.view').forEach(btn => btn.addEventListener('click', () => showMemberDetail(btn.dataset.id)));
+    document.querySelectorAll('.edit').forEach(btn => btn.addEventListener('click', () => editMember(btn.dataset.id)));
+    document.querySelectorAll('.approve').forEach(btn => btn.addEventListener('click', () => approveMember(btn.dataset.id)));
+    document.querySelectorAll('.reject').forEach(btn => btn.addEventListener('click', () => rejectMember(btn.dataset.id)));
+    document.querySelectorAll('.reset-pin').forEach(btn => btn.addEventListener('click', () => resetMemberPIN(btn.dataset.id)));
+    document.querySelectorAll('.delete').forEach(btn => btn.addEventListener('click', async () => {
+        if (confirm("Delete this member permanently?")) {
+            try {
+                await deleteDoc(doc(db, "members", btn.dataset.id));
+                showToast("Member deleted successfully");
+                selectedPendingMembers.delete(btn.dataset.id);
+                updatePendingBadge();
+            } catch (error) {
+                showToast("Error deleting member: " + error.message, 'error');
+            }
+        }
+    }));
+}
+
+function showMemberDetail(id) {
+    const m = membersList.find(x => x.id === id);
+    if (!m) return;
+    
+    const customFieldsHtml = customFields.map(field => `
+        <div class="form-group">
+            <label>${escapeHtml(field.label)}</label>
+            <p><strong>${escapeHtml(m[field.key] || '—')}</strong></p>
+        </div>
+    `).join('');
+    
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+        <div class="modal-container" style="max-width: 550px;">
+            <div class="modal-header" style="background: linear-gradient(135deg, #C9A03D, #A8842F); color: white;">
+                <h3><i class="fas fa-id-card"></i> Member Profile</h3>
+                <button class="modal-close" style="color: white;">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div style="text-align: center; margin-bottom: 1.5rem;">
+                    <div style="width: 80px; height: 80px; background: linear-gradient(135deg, #C9A03D, #A8842F); border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 1rem;">
+                        <i class="fas fa-user" style="font-size: 2.5rem; color: white;"></i>
+                    </div>
+                    <h2 style="margin: 0.5rem 0;">${escapeHtml(m.fullName)}</h2>
+                    <p class="status-badge ${m.type === 'regular' ? 'status-regular' : 'status-distant'}">${m.type === 'regular' ? 'Regular Member' : 'Distant Member'}</p>
+                    <p class="status-badge ${m.approvalStatus === 'approved' ? 'status-paid' : (m.approvalStatus === 'pending' ? 'status-pending' : 'status-pending')}" style="margin-top: 0.5rem;">
+                        ${m.approvalStatus === 'approved' ? '✓ Approved' : (m.approvalStatus === 'pending' ? '⏳ Pending Approval' : '✗ Rejected')}
+                    </p>
+                </div>
+                <div style="display: grid; gap: 1rem;">
+                    <div class="form-group"><label><i class="fas fa-phone"></i> Phone</label><p><a href="tel:${escapeHtml(m.contact)}" style="color: #1565c0;">${escapeHtml(m.contact)}</a></p></div>
+                    <div class="form-group"><label><i class="fas fa-envelope"></i> Email</label><p>${escapeHtml(m.email || '—')}</p></div>
+                    <div class="form-group"><label><i class="fas fa-briefcase"></i> Occupation</label><p>${escapeHtml(m.occupation || '—')}</p></div>
+                    <div class="form-group"><label><i class="fas fa-money-bill-wave"></i> Fee Status</label><p class="status-badge ${m.paymentStatus ? 'status-paid' : 'status-pending'}">${m.paymentStatus ? `Paid GHS ${m.feeAmount || 10}` : `Unpaid GHS ${m.feeAmount || 10}`}</p></div>
+                    <div class="form-group"><label><i class="fas fa-building"></i> Branch</label><p>${escapeHtml(m.branchName || 'Main Church')}</p></div>
+                    ${customFieldsHtml}
+                    <div class="form-group"><label><i class="fas fa-calendar-alt"></i> Registered</label><p>${m.createdAt ? new Date(m.createdAt).toLocaleDateString() : '—'}</p></div>
+                    ${m.approvalStatus === 'rejected' && m.rejectionReason ? `<div class="form-group"><label><i class="fas fa-exclamation-triangle"></i> Rejection Reason</label><p style="color: #c62828;">${escapeHtml(m.rejectionReason)}</p></div>` : ''}
+                    ${m.approvedAt ? `<div class="form-group"><label><i class="fas fa-check-circle"></i> Approved On</label><p>${new Date(m.approvedAt).toLocaleString()}</p></div>` : ''}
+                </div>
+            </div>
+            <div class="modal-footer">
+                ${m.approvalStatus === 'pending' ? `
+                    <button class="btn-gold" id="approveFromModal" style="background: #2e7d32;"><i class="fas fa-check-circle"></i> Approve</button>
+                    <button class="btn-secondary" id="rejectFromModal" style="border-color: #c62828; color: #c62828;"><i class="fas fa-times-circle"></i> Reject</button>
+                ` : ''}
+                <button class="btn-gold" id="resetPinFromModal" style="background: #e65100;"><i class="fas fa-key"></i> Reset PIN</button>
+                <button class="btn-secondary modal-close-btn">Close</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(modal);
+    
+    if (m.approvalStatus === 'pending') {
+        document.getElementById('approveFromModal')?.addEventListener('click', () => {
+            modal.remove();
+            approveMember(id);
+        });
+        document.getElementById('rejectFromModal')?.addEventListener('click', () => {
+            modal.remove();
+            rejectMember(id);
+        });
+    }
+    
+    document.getElementById('resetPinFromModal')?.addEventListener('click', () => {
+        modal.remove();
+        resetMemberPIN(id);
+    });
+    
+    modal.querySelectorAll('.modal-close, .modal-close-btn').forEach(btn => btn.addEventListener('click', () => modal.remove()));
+}
+
+function editMember(id) {
+    const m = membersList.find(x => x.id === id);
+    if (m) openMemberModal(m);
+}
+
+// ==================== OPEN MEMBER MODAL - FIXED ====================
+function openMemberModal(member = null) {
+    // Build custom fields HTML
+    const customFieldsHtml = customFields.length > 0 ? 
+        customFields.map(field => `
+            <div class="form-group">
+                <label>${escapeHtml(field.label)}</label>
+                <input type="${field.type}" id="custom_${field.key}" value="${escapeHtml(member?.[field.key] || '')}" placeholder="Enter ${escapeHtml(field.label)}">
+            </div>
+        `).join('') : `
+            <div style="text-align: center; padding: 1rem; color: var(--gray);">
+                <p><i class="fas fa-info-circle"></i> No custom fields configured.</p>
+                <p style="font-size: 0.8rem; margin-top: 0.5rem;">Go to Members → Custom Fields to add some.</p>
+            </div>
+        `;
+    
+    // Build branch options
+    const branchOptionsHtml = branchesList.map(b => `
+        <option value="${b.id}" ${member?.branchId === b.id ? 'selected' : ''}>${escapeHtml(b.name)}</option>
+    `).join('');
+    
+    const isSuperAdmin = currentUserData?.role === 'super_admin';
+    
+    // For super admin, show branch selector; for branch admin, show their branch
+    const branchFieldHtml = isSuperAdmin ? `
+        <div class="form-group">
+            <label><i class="fas fa-sitemap"></i> Branch *</label>
+            <select id="memBranch" required>
+                <option value="">Select a branch</option>
+                ${branchOptionsHtml}
+            </select>
+        </div>
+    ` : `
+        <div class="form-group">
+            <label><i class="fas fa-sitemap"></i> Branch</label>
+            <p style="padding: 0.75rem; background: var(--light-gray); border-radius: 8px; color: var(--gray);">
+                <i class="fas fa-building"></i> ${escapeHtml(currentUserData?.branchName || 'Main Church')}
+            </p>
+            <input type="hidden" id="memBranch" value="${currentUserData?.branchId || ''}">
+        </div>
+    `;
+    
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+        <div class="modal-container" style="max-width: 550px; max-height: 85vh;">
+            <div class="modal-header" style="background: linear-gradient(135deg, #C9A03D, #A8842F); color: white;">
+                <h3><i class="fas ${member ? 'fa-edit' : 'fa-user-plus'}"></i> ${member ? 'Edit Member' : 'Register New Member'}</h3>
+                <button class="modal-close" style="color: white;">&times;</button>
+            </div>
+            <form id="memberForm">
+                <div class="modal-body" style="max-height: calc(85vh - 120px); overflow-y: auto;">
+                    <input type="hidden" id="memberId" value="${member?.id || ''}">
+                    
+                    <div class="form-group"><label>Full Name *</label><input type="text" id="memName" value="${escapeHtml(member?.fullName || '')}" required placeholder="Enter full name"></div>
+                    <div class="form-group"><label>Phone / WhatsApp *</label><input type="text" id="memContact" value="${escapeHtml(member?.contact || '')}" required placeholder="Enter phone number"></div>
+                    <div class="form-group"><label>Email</label><input type="email" id="memEmail" value="${escapeHtml(member?.email || '')}" placeholder="Enter email address"></div>
+                    <div class="form-group"><label>Occupation</label><input type="text" id="memOccupation" value="${escapeHtml(member?.occupation || '')}" placeholder="Enter occupation"></div>
+                    <div class="form-group"><label>Home Address</label><textarea id="memAddress" rows="2" placeholder="Enter home address">${escapeHtml(member?.address || '')}</textarea></div>
+                    
+                    ${branchFieldHtml}
+                    
+                    <div class="form-group"><label>Membership Type</label><select id="memType">
+                        <option value="regular" ${member?.type === 'regular' ? 'selected' : ''}>Regular (Local Attendee)</option>
+                        <option value="distant" ${member?.type === 'distant' ? 'selected' : ''}>Distant (In Travels/Abroad)</option>
+                    </select></div>
+                    
+                    <div class="form-group"><label>Registration Fee (GHS)</label><input type="number" id="feeAmount" step="0.5" value="${member?.feeAmount || 10}" placeholder="Amount in GHS"></div>
+                    
+                    <div class="checkbox-group">
+                        <input type="checkbox" id="paymentStatus" ${member?.paymentStatus ? 'checked' : ''}> 
+                        <label style="font-weight: 500;">✓ Mark Registration Fee as PAID</label>
+                    </div>
+                    
+                    <div class="form-group"><label>Approval Status</label><select id="approvalStatus">
+                        <option value="pending" ${member?.approvalStatus === 'pending' ? 'selected' : ''}>Pending</option>
+                        <option value="approved" ${member?.approvalStatus === 'approved' ? 'selected' : ''}>Approved</option>
+                        <option value="rejected" ${member?.approvalStatus === 'rejected' ? 'selected' : ''}>Rejected</option>
+                    </select></div>
+                    
+                    <div style="border-top: 1px solid var(--border); margin: 1rem 0; padding-top: 1rem;">
+                        <h4 style="margin-bottom: 1rem; color: #C9A03D;"><i class="fas fa-layer-group"></i> Additional Information</h4>
+                        ${customFieldsHtml}
+                    </div>
+                    
+                    ${!member ? `
+                        <div style="background: #fff3e0; padding: 0.75rem 1rem; border-radius: 8px; margin-top: 1rem; border-left: 4px solid #e65100;">
+                            <p style="font-size: 0.8rem; color: #e65100;">
+                                <i class="fas fa-info-circle"></i> 
+                                <strong>Note:</strong> New members will receive a 4-digit PIN after registration.
+                            </p>
+                        </div>
+                    ` : ''}
+                </div>
+                <div class="modal-footer">
+                    <button type="submit" class="btn-gold"><i class="fas fa-save"></i> ${member ? 'Update Member' : 'Save Member'}</button>
+                    <button type="button" class="btn-secondary modal-close-btn">Cancel</button>
+                </div>
+            </form>
+        </div>
+    `;
+    document.body.appendChild(modal);
+    
+    // Form submission handler
+    document.getElementById('memberForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const submitBtn = e.target.querySelector('[type="submit"]');
+        const originalText = submitBtn.innerHTML;
+        submitBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Saving...';
+        submitBtn.disabled = true;
+        
+        const id = document.getElementById('memberId').value;
+        const branchId = document.getElementById('memBranch').value;
+        const selectedBranch = branchesList.find(b => b.id === branchId);
+        
+        const data = {
+            fullName: document.getElementById('memName').value.trim(),
+            contact: document.getElementById('memContact').value.trim(),
+            email: document.getElementById('memEmail').value.trim(),
+            occupation: document.getElementById('memOccupation').value.trim(),
+            address: document.getElementById('memAddress').value.trim(),
+            type: document.getElementById('memType').value,
+            feeAmount: parseFloat(document.getElementById('feeAmount').value) || 10,
+            paymentStatus: document.getElementById('paymentStatus').checked,
+            approvalStatus: document.getElementById('approvalStatus').value,
+            branchId: branchId || null,
+            branchName: selectedBranch?.name || 'Main Church',
+            updatedAt: new Date().toISOString()
+        };
+        
+        // Add custom fields
+        customFields.forEach(field => {
+            const value = document.getElementById(`custom_${field.key}`)?.value || '';
+            if (value) data[field.key] = value;
+        });
+        
+        try {
+            if (!id) {
+                // New member - generate a random PIN
+                const newPin = String(Math.floor(1000 + Math.random() * 9000));
+                data.createdAt = new Date().toISOString();
+                data.approvalStatus = 'pending';
+                data.pin = newPin;
+                
+                const docRef = await addDoc(collection(db, "members"), data);
+                
+                // Create notification for admin
+                await addDoc(collection(db, "notifications"), {
+                    title: "New Member Registration",
+                    message: `${data.fullName} has registered and is awaiting approval.`,
+                    memberId: docRef.id,
+                    type: 'approval_needed',
+                    read: false,
+                    createdAt: new Date().toISOString()
+                });
+                
+                // Show PIN to admin
+                showToast(`✅ Member added successfully! PIN: ${newPin}`, 'success');
+                showPinModal(data.fullName, newPin);
+                
+            } else {
+                await updateDoc(doc(db, "members", id), data);
+                showToast("Member updated successfully!", 'success');
+            }
+            modal.remove();
+        } catch (error) {
+            showToast("Error: " + error.message, 'error');
+            submitBtn.innerHTML = originalText;
+            submitBtn.disabled = false;
+        }
+    });
+    
+    modal.querySelectorAll('.modal-close, .modal-close-btn').forEach(btn => btn.addEventListener('click', () => modal.remove()));
+}
+
+function openCustomFieldsModal() {
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+        <div class="modal-container" style="max-width: 500px;">
+            <div class="modal-header">
+                <h3><i class="fas fa-cog"></i> Manage Custom Fields</h3>
+                <button class="modal-close">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p style="margin-bottom: 1rem; color: var(--text-light);">Add custom fields to collect more information from members.</p>
+                <div id="customFieldsList" style="margin-bottom: 1rem;">
+                    ${customFields.map((field, index) => `
+                        <div style="display: flex; gap: 0.5rem; margin-bottom: 0.5rem; align-items: center;">
+                            <input type="text" value="${escapeHtml(field.label)}" class="field-label-${index}" style="flex: 1; padding: 0.5rem; border: 1px solid var(--border); border-radius: 8px; background: var(--darker); color: var(--text);" placeholder="Field Label">
+                            <select class="field-type-${index}" style="padding: 0.5rem; border: 1px solid var(--border); border-radius: 8px; background: var(--darker); color: var(--text);">
+                                <option value="text" ${field.type === 'text' ? 'selected' : ''}>Text</option>
+                                <option value="date" ${field.type === 'date' ? 'selected' : ''}>Date</option>
+                                <option value="number" ${field.type === 'number' ? 'selected' : ''}>Number</option>
+                            </select>
+                            <button class="remove-field-btn action-btn delete" data-index="${index}"><i class="fas fa-trash"></i></button>
+                        </div>
+                    `).join('')}
+                </div>
+                <button id="addFieldBtn" class="btn-outline" style="width: 100%;"><i class="fas fa-plus"></i> Add Field</button>
+            </div>
+            <div class="modal-footer">
+                <button id="saveFieldsBtn" class="btn-gold">Save Changes</button>
+                <button class="btn-secondary modal-close-btn">Cancel</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(modal);
+    
+    let currentFields = [...customFields];
+    
+    function sanitizeKey(label) {
+        return label.toLowerCase()
+            .replace(/[^a-z0-9]/g, '_')
+            .replace(/_+/g, '_')
+            .replace(/^_|_$/g, '');
+    }
+    
+    const updateFieldsList = () => {
+        const container = document.getElementById('customFieldsList');
+        container.innerHTML = currentFields.map((field, index) => `
+            <div style="display: flex; gap: 0.5rem; margin-bottom: 0.5rem; align-items: center;">
+                <input type="text" value="${escapeHtml(field.label)}" class="field-label-${index}" style="flex: 1; padding: 0.5rem; border: 1px solid var(--border); border-radius: 8px; background: var(--darker); color: var(--text);" placeholder="Field Label">
+                <select class="field-type-${index}" style="padding: 0.5rem; border: 1px solid var(--border); border-radius: 8px; background: var(--darker); color: var(--text);">
+                    <option value="text" ${field.type === 'text' ? 'selected' : ''}>Text</option>
+                    <option value="date" ${field.type === 'date' ? 'selected' : ''}>Date</option>
+                    <option value="number" ${field.type === 'number' ? 'selected' : ''}>Number</option>
+                </select>
+                <button class="remove-field-btn action-btn delete" data-index="${index}"><i class="fas fa-trash"></i></button>
+            </div>
+        `).join('');
+        
+        document.querySelectorAll('.remove-field-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const idx = parseInt(btn.dataset.index);
+                currentFields.splice(idx, 1);
+                updateFieldsList();
+            });
+        });
+    };
+    
+    updateFieldsList();
+    
+    document.getElementById('addFieldBtn')?.addEventListener('click', () => {
+        currentFields.push({ label: "New Field", key: "new_field", type: "text" });
+        updateFieldsList();
+        setTimeout(() => {
+            const newInput = document.querySelector(`.field-label-${currentFields.length - 1}`);
+            if (newInput) newInput.focus();
+        }, 100);
+    });
+    
+    document.getElementById('saveFieldsBtn')?.addEventListener('click', async () => {
+        const validatedFields = [];
+        const usedKeys = new Set();
+        
+        for (let i = 0; i < currentFields.length; i++) {
+            const labelInput = document.querySelector(`.field-label-${i}`);
+            const typeSelect = document.querySelector(`.field-type-${i}`);
+            
+            if (labelInput && labelInput.value.trim()) {
+                const label = labelInput.value.trim();
+                let key = sanitizeKey(label);
+                let finalKey = key;
+                let counter = 1;
+                while (usedKeys.has(finalKey)) {
+                    finalKey = `${key}_${counter}`;
+                    counter++;
+                }
+                usedKeys.add(finalKey);
+                
+                validatedFields.push({
+                    label: label,
+                    key: finalKey,
+                    type: typeSelect?.value || 'text'
+                });
+            }
+        }
+        
+        customFields = validatedFields;
+        await saveCustomFieldsToFirestore();
+        showToast(`Saved ${customFields.length} custom fields!`, 'success');
+        modal.remove();
+        if (activeTab === 'members') renderMembersPage();
+    });
+    
+    modal.querySelectorAll('.modal-close, .modal-close-btn').forEach(btn => btn.addEventListener('click', () => modal.remove()));
+}
+
+async function handleCSVImport(file) {
+    if (!file) return;
+    const text = await file.text();
+    const lines = text.split('\n').slice(1);
+    let imported = 0;
+    for (let line of lines) {
+        if (!line.trim()) continue;
+        const cols = line.split(',').map(c => c.replace(/"/g, '').trim());
+        if (cols.length >= 2 && cols[0]) {
+            try {
+                await addDoc(collection(db, "members"), {
+                    fullName: cols[0],
+                    contact: cols[1] || 'N/A',
+                    email: cols[2] || '',
+                    occupation: cols[3] || '',
+                    type: 'regular',
+                    approvalStatus: 'pending',
+                    paymentStatus: true,
+                    feeAmount: 10,
+                    branchId: currentUserData?.role === 'super_admin' ? null : (currentUserData?.branchId || null),
+                    branchName: currentUserData?.role === 'super_admin' ? 'Main Church' : (currentUserData?.branchName || 'Branch'),
+                    createdAt: new Date().toISOString()
+                });
+                imported++;
+            } catch (error) {
+                console.error("Error importing member:", error);
+            }
+        }
+    }
+    showToast(`Imported ${imported} members successfully`);
+}
+
+// ==================== BRANCHES TAB ====================
+async function renderBranchesTab() {
+    if (currentUserData?.role !== 'super_admin') {
+        document.getElementById('tabContent').innerHTML = '<div class="empty-state"><i class="fas fa-lock"></i><p>Access restricted to Super Admin only</p></div>';
+        return;
+    }
+    
+    await loadBranches();
+    const container = document.getElementById('tabContent');
+    
+    container.innerHTML = `
+        <div class="action-bar"><button id="addBranchBtn" class="btn-gold"><i class="fas fa-plus"></i> Add New Branch</button></div>
+        <div class="table-container">
+            <div class="table-responsive">
+                <table class="data-table"><thead><tr><th>Branch Name</th><th>Location</th><th>Created</th><th>Actions</th></tr></thead><tbody>
+                    ${branchesList.map(b => `<tr><td><strong>${escapeHtml(b.name)}</strong></td><td>${escapeHtml(b.location || '—')}</td><td>${b.createdAt ? new Date(b.createdAt).toLocaleDateString() : '—'}</td><td class="action-buttons-cell"><button class="delete-branch action-btn delete" data-id="${b.id}"><i class="fas fa-trash"></i></button></td></tr>`).join('')}
+                </tbody>
+                ${branchesList.length === 0 ? '<tr><td colspan="4"><div class="empty-state"><i class="fas fa-store-slash"></i><p>No branches found.</p></div></td></tr>' : ''}
+            </table>
+            </div>
+        </div>
+    `;
+    
+    document.getElementById('addBranchBtn')?.addEventListener('click', async () => {
+        const name = prompt("Enter branch name:");
+        if (name) {
+            const location = prompt("Enter branch location:");
+            await addDoc(collection(db, "branches"), { name, location: location || '', createdAt: new Date().toISOString() });
+            showToast(`Branch "${name}" added`);
+            renderBranchesTab();
+        }
+    });
+    
+    document.querySelectorAll('.delete-branch').forEach(btn => btn.addEventListener('click', async () => {
+        if (confirm("Delete this branch?")) {
+            await deleteDoc(doc(db, "branches", btn.dataset.id));
+            showToast("Branch deleted");
+            renderBranchesTab();
+        }
+    }));
+}
+
+// ==================== ADMINS TAB - FIXED ====================
+async function addBranchAdmin() {
+    if (branchesList.length === 0) { 
+        await loadBranches();
+        if (branchesList.length === 0) {
+            showToast("No branches available. Create a branch first.", 'error'); 
+            return; 
+        }
+    }
+    
+    const email = prompt("Enter admin email address:");
+    if (!email) return;
+    
+    if (!email.match(/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/)) {
+        showToast("Please enter a valid email address", 'error');
+        return;
+    }
+    
+    try {
+        const signInMethods = await fetchSignInMethodsForEmail(auth, email);
+        if (signInMethods.length > 0) {
+            showToast("A user with this email already exists. Please use a different email.", 'error');
+            return;
+        }
+    } catch (error) {
+        console.error("Error checking user:", error);
+    }
+    
+    const branchOptions = branchesList.map((b, i) => `${i + 1}. ${b.name}`).join('\n');
+    const branchChoice = prompt(`Select branch:\n${branchOptions}\n\nEnter branch number or name:`);
+    
+    let selectedBranch = branchesList.find(b => b.name.toLowerCase() === branchChoice?.toLowerCase());
+    if (!selectedBranch) {
+        const branchIndex = parseInt(branchChoice) - 1;
+        if (!isNaN(branchIndex) && branchesList[branchIndex]) {
+            selectedBranch = branchesList[branchIndex];
+        }
+    }
+    
+    if (!selectedBranch) { 
+        showToast("Invalid branch selection", 'error'); 
+        return; 
+    }
+    
+    const tempPassword = prompt("Enter temporary password (min 6 characters):");
+    if (!tempPassword || tempPassword.length < 6) {
+        showToast("Password must be at least 6 characters", 'error');
+        return;
+    }
+    
+    // Store super admin credentials BEFORE creating new user
+    const superAdminEmail = currentUser?.email;
+    const superAdminPassword = prompt("Please enter your Super Admin password to continue with admin creation:");
+    
+    if (!superAdminPassword) {
+        showToast("Super Admin password is required to create a new admin.", 'warning');
+        return;
+    }
+    
+    try {
+        // Create the user
+        const userCred = await createUserWithEmailAndPassword(auth, email, tempPassword);
+        
+        // Create the user document in Firestore
+        await setDoc(doc(db, "users", userCred.user.uid), {
+            email: email,
+            fullName: email.split('@')[0],
+            role: "branch_admin",
+            branchId: selectedBranch.id,
+            branchName: selectedBranch.name,
+            createdAt: new Date().toISOString()
+        });
+        
+        showToast(`✅ Branch admin created for ${selectedBranch.name}. Re-authenticating...`, 'success');
+        
+        // Sign out the new admin immediately
+        await signOut(auth);
+        
+        // Wait a moment for Firebase to process
+        await new Promise(resolve => setTimeout(resolve, 500));
+        
+        // Re-authenticate as super admin
+        try {
+            await signInWithEmailAndPassword(auth, superAdminEmail, superAdminPassword);
+            
+            // Wait for auth state to update
+            await new Promise(resolve => setTimeout(resolve, 500));
+            
+            // Reload user data
+            await loadCurrentUserData(auth.currentUser.uid);
+            
+            showToast(`✅ Branch admin created for ${selectedBranch.name}.`, 'success');
+            
+            // Reload admin list and refresh the page
+            await loadAdmins();
+            renderAdminsTab();
+            
+        } catch (loginError) {
+            console.error("Re-authentication error:", loginError);
+            showToast("Branch admin created. Please log in again as Super Admin.", 'warning');
+            
+            // Force a full page reload to login page
+            setTimeout(() => {
+                window.location.reload();
+            }, 1500);
+        }
+        
+    } catch (error) { 
+        console.error("Error creating admin:", error);
+        
+        if (error.code === 'auth/email-already-in-use') {
+            showToast("This email is already in use. Please use a different email.", 'error');
+        } else if (error.code === 'auth/weak-password') {
+            showToast("Password is too weak. Please use a stronger password.", 'error');
+        } else {
+            showToast("Error creating admin: " + error.message, 'error');
+        }
+        
+        // Try to re-authenticate if we got signed out
+        try {
+            await signInWithEmailAndPassword(auth, superAdminEmail, superAdminPassword);
+        } catch (reAuthError) {
+            console.error("Re-auth failed:", reAuthError);
+        }
+    }
+}
+
+async function renderAdminsTab() {
+    // Check if user is super admin
+    if (!currentUserData || currentUserData.role !== 'super_admin') {
+        document.getElementById('tabContent').innerHTML = `
+            <div class="empty-state" style="padding: 4rem 2rem;">
+                <i class="fas fa-lock" style="font-size: 3rem; color: #c62828; margin-bottom: 1rem;"></i>
+                <h3 style="color: #c62828;">Access Restricted</h3>
+                <p style="color: var(--gray);">This section is only available to Super Admin users.</p>
+                <p style="color: var(--gray); font-size: 0.85rem; margin-top: 0.5rem;">
+                    <i class="fas fa-info-circle"></i> 
+                    You are currently signed in as: <strong>${escapeHtml(currentUserData?.name || currentUserData?.fullName || currentUser?.email || 'Unknown')}</strong>
+                </p>
+                <p style="color: var(--gray); font-size: 0.85rem;">
+                    Role: <strong>${escapeHtml(currentUserData?.role || 'Unknown')}</strong>
+                </p>
+            </div>
+        `;
+        return;
+    }
+    
+    await loadAdmins();
+    const container = document.getElementById('tabContent');
+    
+    container.innerHTML = `
+        <div class="action-bar">
+            <button id="addAdminBtn" class="btn-gold"><i class="fas fa-user-plus"></i> Add Branch Admin</button>
+            <span style="margin-left: auto; color: var(--text-light); font-size: 0.85rem;">
+                ${adminsList.length} Admin${adminsList.length !== 1 ? 's' : ''}
+            </span>
+        </div>
+        <div class="table-container">
+            <div class="table-responsive">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Email</th>
+                            <th>Branch</th>
+                            <th>Created</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${adminsList.length === 0 ? `
+                            <tr><td colspan="4"><div class="empty-state"><i class="fas fa-user-slash"></i><p>No admins found. Add your first branch admin!</p></div></td></tr>
+                        ` : ''}
+                        ${adminsList.map(a => `
+                            <tr>
+                                <td><strong>${escapeHtml(a.email)}</strong></td>
+                                <td>${escapeHtml(a.branchName || '—')}</td>
+                                <td>${a.createdAt ? new Date(a.createdAt).toLocaleDateString() : '—'}</td>
+                                <td class="action-buttons-cell">
+                                    <button class="reset-pwd action-btn" data-email="${a.email}" title="Reset Password">
+                                        <i class="fas fa-key"></i>
+                                    </button>
+                                    <button class="delete-admin action-btn delete" data-id="${a.id}" title="Delete Admin">
+                                        <i class="fas fa-trash"></i>
+                                    </button>
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+    
+    document.getElementById('addAdminBtn')?.addEventListener('click', addBranchAdmin);
+    
+    document.querySelectorAll('.reset-pwd').forEach(btn => {
+        btn.addEventListener('click', () => { 
+            sendPasswordResetEmail(auth, btn.dataset.email); 
+            showToast("Password reset email sent to " + btn.dataset.email); 
+        });
+    });
+    
+    document.querySelectorAll('.delete-admin').forEach(btn => {
+        btn.addEventListener('click', async () => { 
+            if (confirm("Remove this admin?")) { 
+                try {
+                    await deleteDoc(doc(db, "users", btn.dataset.id)); 
+                    await loadAdmins(); 
+                    renderAdminsTab(); 
+                    showToast("Admin removed successfully"); 
+                } catch (error) {
+                    showToast("Error removing admin: " + error.message, 'error');
+                }
+            } 
+        });
+    });
+}
+
+// ==================== SETTINGS TAB ====================
+function renderSettingsTab() {
+    const container = document.getElementById('tabContent');
+    container.innerHTML = `
+        <div style="max-width: 500px; margin: 0 auto;">
+            <div class="table-container" style="padding: 2rem;">
+                <h3 style="margin-bottom: 1.5rem;"><i class="fas fa-key" style="color: #C9A03D;"></i> Change Password</h3>
+                <form id="changePwdForm">
+                    <div class="form-group"><label>Current Password</label><input type="password" id="currentPwd" required style="width:100%;padding:0.75rem;border-radius:12px;border:1px solid var(--border);background:var(--darker);color:var(--text);"></div>
+                    <div class="form-group"><label>New Password</label><input type="password" id="newPwd" required style="width:100%;padding:0.75rem;border-radius:12px;border:1px solid var(--border);background:var(--darker);color:var(--text);"></div>
+                    <div class="form-group"><label>Confirm Password</label><input type="password" id="confirmPwd" required style="width:100%;padding:0.75rem;border-radius:12px;border:1px solid var(--border);background:var(--darker);color:var(--text);"></div>
+                    <button type="submit" class="btn-gold" style="width: 100%;"><i class="fas fa-save"></i> Update Password</button>
+                </form>
+            </div>
+        </div>
+    `;
+    
+    document.getElementById('changePwdForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const current = document.getElementById('currentPwd').value;
+        const newPwd = document.getElementById('newPwd').value;
+        const confirm = document.getElementById('confirmPwd').value;
+        if (newPwd !== confirm) { showToast("Passwords don't match", 'error'); return; }
+        try {
+            await signInWithEmailAndPassword(auth, currentUser.email, current);
+            await updatePassword(currentUser, newPwd);
+            showToast("Password updated successfully!");
+            e.target.reset();
+        } catch (err) { showToast("Error: " + err.message, 'error'); }
+    });
+}
+
+// ==================== APPROVAL FUNCTIONS ====================
+async function approveMember(memberId) {
+    const member = membersList.find(m => m.id === memberId);
+    if (!member) return;
+    
+    const reason = prompt(`Approve ${member.fullName}?\n\nYou can add an optional message:`);
+    if (reason === null) return;
+    
+    try {
+        await updateDoc(doc(db, "members", memberId), {
+            approvalStatus: 'approved',
+            approvedAt: new Date().toISOString(),
+            approvedBy: currentUser?.email,
+            approvalNote: reason || 'Approved by admin'
+        });
+        
+        await addApprovalNotification(member, 'approved', reason);
+        showToast(`${member.fullName} has been approved!`, 'success');
+        selectedPendingMembers.delete(memberId);
+        renderMembersPage();
+        renderDashboardPage();
+        if (activeTab === 'pending') renderPendingApprovalsPage();
+        updatePendingBadge();
+    } catch (error) {
+        console.error("Error approving member:", error);
+        showToast("Error approving member: " + error.message, 'error');
+    }
+}
+
+async function rejectMember(memberId) {
+    const member = membersList.find(m => m.id === memberId);
+    if (!member) return;
+    
+    const reason = prompt(`Reject ${member.fullName}'s registration?\n\nPlease provide a reason for rejection:`);
+    if (!reason || reason.trim() === '') {
+        showToast("A reason is required for rejection", 'warning');
+        return;
+    }
+    
+    try {
+        await updateDoc(doc(db, "members", memberId), {
+            approvalStatus: 'rejected',
+            rejectionReason: reason,
+            rejectedAt: new Date().toISOString(),
+            rejectedBy: currentUser?.email
+        });
+        
+        await addApprovalNotification(member, 'rejected', reason);
+        showToast(`${member.fullName} has been rejected.`, 'warning');
+        selectedPendingMembers.delete(memberId);
+        renderMembersPage();
+        renderDashboardPage();
+        if (activeTab === 'pending') renderPendingApprovalsPage();
+        updatePendingBadge();
+    } catch (error) {
+        console.error("Error rejecting member:", error);
+        showToast("Error rejecting member: " + error.message, 'error');
+    }
+}
+
+// ==================== LOAD CURRENT USER DATA ====================
+async function loadCurrentUserData(uid) {
+    try {
+        const userDocRef = doc(db, "users", uid);
+        const userDoc = await getDoc(userDocRef);
+        
+        if (userDoc.exists()) {
+            currentUserData = userDoc.data();
+            // Support both field names: 'name' and 'fullName'
+            if (!currentUserData.fullName && currentUserData.name) {
+                currentUserData.fullName = currentUserData.name;
+            }
+            if (!currentUserData.name && currentUserData.fullName) {
+                currentUserData.name = currentUserData.fullName;
+            }
+        } else {
+            // Create user document if it doesn't exist
+            const userData = {
+                email: currentUser.email,
+                name: currentUser.email?.split('@')[0] || 'Admin',
+                fullName: currentUser.email?.split('@')[0] || 'Admin',
+                role: currentUser.email === 'admin@methodist.com' ? 'super_admin' : 'branch_admin',
+                branchId: null,
+                branchName: 'Main Church',
+                createdAt: new Date().toISOString()
+            };
+            await setDoc(doc(db, "users", uid), userData);
+            currentUserData = userData;
+        }
+        
+        // Update UI with user info
+        const roleDisplay = document.getElementById('userRoleDisplay');
+        const branchDisplay = document.getElementById('userBranchDisplay');
+        const emailDisplay = document.getElementById('currentUserEmail');
+        
+        if (roleDisplay) {
+            if (currentUserData.role === 'super_admin') {
+                roleDisplay.innerHTML = '<i class="fas fa-crown"></i> Super Admin';
+            } else {
+                roleDisplay.innerHTML = '<i class="fas fa-user-tie"></i> Branch Admin';
+            }
+        }
+        
+        if (branchDisplay) {
+            if (currentUserData.role === 'super_admin') {
+                branchDisplay.innerText = 'Access: All Branches';
+            } else {
+                branchDisplay.innerText = `Branch: ${currentUserData.branchName || 'Not Assigned'}`;
+            }
+        }
+        
+        if (emailDisplay) {
+            emailDisplay.innerText = currentUser.email;
+        }
+        
+        // Show/hide tabs based on role
+        const branchesNavItem = document.querySelector('.nav-item[data-tab="branches"]');
+        const adminsNavItem = document.querySelector('.nav-item[data-tab="admins"]');
+        
+        if (currentUserData.role !== 'super_admin') {
+            if (branchesNavItem) branchesNavItem.style.display = 'none';
+            if (adminsNavItem) adminsNavItem.style.display = 'none';
+        } else {
+            if (branchesNavItem) branchesNavItem.style.display = 'flex';
+            if (adminsNavItem) adminsNavItem.style.display = 'flex';
+        }
+        
+        // Load data
+        await loadBranches();
+        await loadCustomFields();
+        
+        // Setup listeners
+        setupMembersListener();
+        setupNotificationsListener();
+        setupAnnouncementsListener();
+        setupDevotionalsListener();
+        setupPinResetRequestsListener();
+        
+        // Load initial tab
+        loadTabContent();
+        
+        return true;
+    } catch (error) {
+        console.error("Error loading user data:", error);
+        return false;
+    }
+}
+
+// ==================== LOAD TAB CONTENT ====================
+async function loadTabContent() {
+    if (activeTab === 'dashboard') {
+        renderDashboardPage();
+    } else if (activeTab === 'pending') {
+        renderPendingApprovalsPage();
+    } else if (activeTab === 'members') {
+        renderMembersPage();
+    } else if (activeTab === 'branches') {
+        await renderBranchesTab();
+    } else if (activeTab === 'admins') {
+        await renderAdminsTab();
+    } else if (activeTab === 'announcements') {
+        renderAnnouncementsPage();
+    } else if (activeTab === 'devotionals') {
+        renderDevotionalsPage();
+    } else if (activeTab === 'pinresetrequests') {
+        renderPinResetRequestsPage();
+    } else if (activeTab === 'settings') {
+        renderSettingsTab();
+    }
+}
+
+// ==================== MARK ALL NOTIFICATIONS READ ====================
+async function markAllNotificationsRead() {
+    try {
+        const batch = writeBatch(db);
+        notifications.forEach(notif => {
+            if (!notif.read) {
+                const ref = doc(db, "notifications", notif.id);
+                batch.update(ref, { read: true });
+            }
+        });
+        await batch.commit();
+        showToast("All notifications marked as read");
+    } catch (error) {
+        console.error("Failed to mark all as read:", error);
+        showToast("Error marking notifications as read", 'error');
+    }
+}
+
+async function clearAllNotifications() {
+    if (confirm("Delete all notifications? This action cannot be undone.")) {
+        try {
+            const batch = writeBatch(db);
+            notifications.forEach(notif => {
+                const ref = doc(db, "notifications", notif.id);
+                batch.delete(ref);
+            });
+            await batch.commit();
+            showToast("All notifications cleared");
+        } catch (error) {
+            console.error("Failed to clear notifications:", error);
+            showToast("Error clearing notifications", 'error');
+        }
+    }
+}
+
+// ==================== INIT APP ====================
+async function initApp() {
+    const mobileToggle = document.getElementById('mobileMenuToggle');
+    if (mobileToggle) {
+        mobileToggle.addEventListener('click', () => {
+            document.getElementById('sidebar').classList.toggle('open');
+        });
+    }
+    
+    document.addEventListener('click', (e) => {
+        const sidebar = document.getElementById('sidebar');
+        const toggle = document.getElementById('mobileMenuToggle');
+        if (window.innerWidth < 768 && sidebar && sidebar.classList.contains('open') && 
+            !sidebar.contains(e.target) && e.target !== toggle && !toggle?.contains(e.target)) {
+            sidebar.classList.remove('open');
+        }
+    });
+    
+    const notificationBell = document.getElementById('notificationBell');
+    const notificationPanel = document.getElementById('notificationPanel');
+    const closePanelBtn = document.getElementById('closeNotificationPanel');
+    const markAllReadBtn = document.getElementById('markAllReadBtn');
+    const clearAllBtn = document.getElementById('clearAllNotificationsBtn');
+    
+    if (notificationBell) {
+        notificationBell.addEventListener('click', () => {
+            renderNotificationPanel();
+            notificationPanel.classList.toggle('open');
+        });
+    }
+    
+    if (closePanelBtn) {
+        closePanelBtn.addEventListener('click', () => {
+            notificationPanel.classList.remove('open');
+        });
+    }
+    
+    if (markAllReadBtn) {
+        markAllReadBtn.addEventListener('click', markAllNotificationsRead);
+    }
+    
+    if (clearAllBtn) {
+        clearAllBtn.addEventListener('click', clearAllNotifications);
+    }
+    
+    document.querySelectorAll('.nav-item').forEach(el => {
+        el.addEventListener('click', (e) => {
+            e.preventDefault();
+            activeTab = el.dataset.tab;
+            const span = el.querySelector('span');
+            document.getElementById('pageTitle').innerHTML = span ? span.innerHTML : 'Dashboard';
+            document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
+            el.classList.add('active');
+            if (window.innerWidth < 768) document.getElementById('sidebar').classList.remove('open');
+            loadTabContent();
+        });
+    });
+    
+    document.getElementById('loginForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('loginBtn');
+        const email = document.getElementById('loginEmail').value;
+        const password = document.getElementById('loginPassword').value;
+        
+        btn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Signing in...';
+        btn.disabled = true;
+        
+        try {
+            await signInWithEmailAndPassword(auth, email, password);
+        } catch (error) {
+            if (error.code === 'auth/user-not-found' && email === 'admin@methodist.com') {
+                try {
+                    await createUserWithEmailAndPassword(auth, email, password);
+                    showToast("Admin account created! Please log in again.", 'success');
+                } catch (createError) {
+                    showToast("Login failed: " + createError.message, 'error');
+                }
+            } else {
+                showToast("Login failed: " + error.message, 'error');
+            }
+            btn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Sign In';
+            btn.disabled = false;
+        }
+    });
+    
+    document.getElementById('logoutBtn')?.addEventListener('click', async () => { 
+        await signOut(auth); 
+        window.location.reload(); 
+    });
+}
+
+// ==================== AUTH STATE ====================
+onAuthStateChanged(auth, async (user) => {
+    if (user) {
+        currentUser = user;
+        showDashboard();
+        
+        // Check if user data is loaded or needs to be loaded
+        const success = await loadCurrentUserData(user.uid);
+        
+        if (success && currentUserData) {
+            document.body.classList.remove('loading');
+            document.body.classList.add('loaded');
+        } else {
+            // If user data loading failed, try to reload
+            console.log("User data loading failed, retrying...");
+            setTimeout(() => {
+                loadCurrentUserData(user.uid);
+            }, 1000);
+        }
+    } else {
+        currentUser = null;
+        currentUserData = null;
+        hideDashboard();
+        document.body.classList.remove('loading');
+        document.body.classList.add('loaded');
+    }
+});
+
+initApp();
