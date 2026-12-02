@@ -1,0 +1,211 @@
+rules_version = '2';
+
+// Methodist Youth Fellowship — Firestore security rules
+//
+// Who is who
+//   * Visitors (not signed in): may read announcements, devotionals, branches and
+//     public settings (needed for the registration form). Nothing else.
+//   * Members: sign in through /api/login, which issues a Firebase custom token with
+//     claims { role: 'member', memberId }. Only APPROVED members can read the member
+//     directory, chat and presence.
+//   * Admins: Firebase email/password accounts that have a users/{uid} document with
+//     role 'super_admin' or 'branch_admin'.
+//   * Server (Cloudflare Pages Functions) uses a service account and bypasses rules.
+//     PIN hashes (memberSecrets), rate limits and registrations go through it.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------- helpers ----------------
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMemberToken() {
+      return signedIn()
+        && request.auth.token.get('role', '') == 'member'
+        && request.auth.token.get('memberId', null) is string;
+    }
+
+    function myMemberId() {
+      return request.auth.token.memberId;
+    }
+
+    function isApprovedMember() {
+      return isMemberToken()
+        && get(/databases/$(database)/documents/members/$(myMemberId())).data.approvalStatus == 'approved';
+    }
+
+    function adminDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && !isMemberToken()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && adminDoc().data.role in ['super_admin', 'branch_admin'];
+    }
+
+    function isSuperAdmin() {
+      return isAdmin() && adminDoc().data.role == 'super_admin';
+    }
+
+    // Bootstrap: the very first super admin account may create its own profile.
+    function isBootstrapSuperAdmin() {
+      return signedIn()
+        && !isMemberToken()
+        && request.auth.token.get('email', '') == 'admin@methodist.com';
+    }
+
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function shortString(v, max) {
+      return v is string && v.size() <= max;
+    }
+
+    // ---------------- public content ----------------
+    match /announcements/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /devotionals/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /branches/{id} {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+
+    match /settings/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------------- members ----------------
+    match /members/{memberId} {
+      // Approved members see the directory; a signed-in member can always read their own record.
+      // Pending/rejected registrations stay hidden from other members, so directory
+      // queries must filter on approvalStatus == 'approved'.
+      allow get: if isAdmin()
+        || (isMemberToken() && myMemberId() == memberId)
+        || (isApprovedMember() && resource.data.approvalStatus == 'approved');
+      allow list: if isAdmin()
+        || (isApprovedMember() && resource.data.approvalStatus == 'approved');
+
+      // New registrations are created by the server (/api/register) so PINs are hashed.
+      allow create: if isAdmin();
+      allow delete: if isAdmin();
+
+      allow update: if isAdmin()
+        || (isApprovedMember()
+            && myMemberId() == memberId
+            // Members cannot change their status, payment, phone (login id) or audit fields.
+            && !changed().hasAny([
+                 'approvalStatus', 'approvedAt', 'approvedBy', 'rejectedAt', 'rejectedBy',
+                 'rejectionReason', 'paymentStatus', 'feeAmount', 'contact', 'pin', 'createdAt',
+                 'pinResetAt', 'pinResetBy', 'pinResetRequestId', 'role'
+               ])
+            && shortString(request.resource.data.fullName, 100)
+            && request.resource.data.fullName.size() >= 2
+            && (!('email' in request.resource.data) || shortString(request.resource.data.email, 254))
+            && (!('address' in request.resource.data) || shortString(request.resource.data.address, 300))
+            && (!('occupation' in request.resource.data) || shortString(request.resource.data.occupation, 100))
+            && (!('type' in request.resource.data) || request.resource.data.type in ['regular', 'distant'])
+            && (!('photoUrl' in request.resource.data)
+                || request.resource.data.photoUrl == ''
+                || request.resource.data.photoUrl.matches('^https://res[.]cloudinary[.]com/.*'))
+            && (!('branchId' in changed()) || exists(/databases/$(database)/documents/branches/$(request.resource.data.branchId)))
+            && request.resource.data.size() <= 60);
+    }
+
+    // PIN hashes: never readable from a browser. Admins may set a new PIN hash.
+    match /memberSecrets/{memberId} {
+      allow read: if false;
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['pinHash', 'updatedAt', 'updatedBy'])
+        && request.resource.data.pinHash is string
+        && request.resource.data.pinHash.matches('^pbkdf2-sha256[$][0-9]+[$].+[$].+$');
+      allow delete: if isAdmin();
+    }
+
+    // Server-only login throttling.
+    match /rateLimits/{id} {
+      allow read, write: if false;
+    }
+
+    // ---------------- admin-only data ----------------
+    match /notifications/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /pinResetRequests/{id} {
+      allow read, update, delete: if isAdmin();
+      allow create: if false; // created by the server
+    }
+
+    match /users/{uid} {
+      allow get: if (signedIn() && request.auth.uid == uid) || isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin()
+        || (request.auth != null && request.auth.uid == uid
+            && isBootstrapSuperAdmin()
+            && request.resource.data.role == 'super_admin');
+      allow update: if isSuperAdmin()
+        // Admins may edit their own display name, but never their role or branch.
+        || (isAdmin() && request.auth.uid == uid
+            && !changed().hasAny(['role', 'branchId', 'branchName', 'email']));
+      allow delete: if isSuperAdmin() && request.auth.uid != uid;
+    }
+
+    // ---------------- community (approved members only) ----------------
+    match /onlineStatus/{memberId} {
+      allow read: if isApprovedMember() || isAdmin();
+      allow write: if isApprovedMember()
+        && myMemberId() == memberId
+        && request.resource.data.memberId == memberId
+        && shortString(request.resource.data.memberName, 100)
+        && request.resource.data.isOnline is bool;
+    }
+
+    match /chats/{chatId}/messages/{messageId} {
+      function participant() {
+        return isApprovedMember()
+          && (chatId.split('_')[0] == myMemberId() || chatId.split('_')[1] == myMemberId());
+      }
+
+      allow read: if participant();
+      allow create: if participant()
+        && request.resource.data.senderId == myMemberId()
+        && request.resource.data.receiverId != myMemberId()
+        && (chatId.split('_')[0] == request.resource.data.receiverId || chatId.split('_')[1] == request.resource.data.receiverId)
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 2000
+        && request.resource.data.read == false
+        && request.resource.data.timestamp == request.time
+        && request.resource.data.keys().hasOnly(['text', 'senderId', 'senderName', 'receiverId', 'timestamp', 'read']);
+      // Only the receiver can mark a message as read.
+      allow update: if participant()
+        && resource.data.receiverId == myMemberId()
+        && changed().hasOnly(['read', 'readAt'])
+        && request.resource.data.read == true;
+      allow delete: if false;
+    }
+
+    // Collection-group query used for unread badges: only your own incoming messages.
+    match /{path=**}/messages/{messageId} {
+      allow list: if isApprovedMember() && resource.data.receiverId == myMemberId();
+    }
+
+    // Everything else is closed by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

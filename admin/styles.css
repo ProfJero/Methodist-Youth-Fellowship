@@ -5,13 +5,14 @@
 }
 
 :root {
-    --gold: #f5c630;
-    --gold-dark: #cf9f00;
-    --gold-light: #ffdf76;
-    --blue: #0541c6;
-    --blue-dark: #013fb0;
-    --red: #c41e3a;
-    --dark: #013fb0;
+    /* MYF crest palette */
+    --gold: #f2e633;
+    --gold-dark: #d9cc12;
+    --gold-light: #f6ec5c;
+    --blue: #241a6b;
+    --blue-dark: #1b1357;
+    --red: #c0262d;
+    --dark: #1b1357;
     --gray: #6c757d;
     --light-gray: #f8f9fa;
     --border: #e9ecef;
@@ -21,7 +22,7 @@
 
 body {
     font-family: 'Inter', sans-serif;
-    background: linear-gradient(135deg, #fff9f0 0%, #fff5e6 100%);
+    background: #f6f5fb;
     color: var(--dark);
 }
 
@@ -32,7 +33,9 @@ body {
     align-items: center;
     justify-content: center;
     padding: 1rem;
-    background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);
+    background:
+        radial-gradient(900px 380px at 85% -10%, rgba(242, 230, 51, .22), transparent 60%),
+        linear-gradient(160deg, #1b1357, #120c3d);
 }
 
 .login-card {
@@ -2346,4 +2349,13 @@ body {
     font-size: 0.9rem;
     max-width: 400px;
     margin: 0 auto;
+}
+
+/* ---------- MYF brand refresh ---------- */
+img[src$="myf.png"] { border-radius: 50%; background: #fff; }
+.login-card img[src$="myf.png"] { box-shadow: 0 0 0 6px rgba(36, 26, 107, .08), 0 12px 30px -10px rgba(18, 12, 61, .45); margin: 0 auto; }
+:focus-visible { outline: 3px solid rgba(67, 52, 176, .45); outline-offset: 2px; }
+button, .btn-gold, .btn-outline, .action-btn { min-height: 36px; }
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }

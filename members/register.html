@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>MYF Asamankese | Register</title>
+  <meta name="description" content="Register as a member of the Methodist Youth Fellowship, Asamankese Circuit.">
+  <meta name="theme-color" content="#1b1357">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.json">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header id="site-header" class="site-header"><div class="inner"></div></header>
+
+  <section class="page-head">
+    <div class="inner">
+      <h1>Join the Fellowship</h1>
+      <p>Register once. After an admin approves you, log in with your phone number and PIN.</p>
+    </div>
+  </section>
+
+  <main id="main" class="container narrow">
+    <div class="card" id="formCard">
+      <form id="registerForm" class="card-body" novalidate>
+        <div class="form-grid">
+          <div class="fieldset-title"><i class="fa-solid fa-id-card" aria-hidden="true"></i> Your details</div>
+
+          <div class="field full" data-field="fullName">
+            <label for="fullName">Full name<span class="req" aria-hidden="true">*</span></label>
+            <input id="fullName" name="fullName" autocomplete="name" required maxlength="100" placeholder="e.g. Ama Mensah">
+            <div class="error-text"></div>
+          </div>
+
+          <div class="field" data-field="contact">
+            <label for="contact">Phone / WhatsApp<span class="req" aria-hidden="true">*</span></label>
+            <input id="contact" name="contact" type="tel" inputmode="tel" autocomplete="tel" required maxlength="20" placeholder="0244123456">
+            <div class="hint">You'll use this number to log in.</div>
+            <div class="error-text"></div>
+          </div>
+
+          <div class="field" data-field="email">
+            <label for="email">Email <span class="muted small">(optional)</span></label>
+            <input id="email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com">
+            <div class="error-text"></div>
+          </div>
+
+          <div class="field" data-field="type">
+            <label for="type">Membership type<span class="req" aria-hidden="true">*</span></label>
+            <select id="type" name="type" required>
+              <option value="regular">Regular member</option>
+              <option value="distant">Distant member (living away)</option>
+            </select>
+            <div class="error-text"></div>
+          </div>
+
+          <div class="field" data-field="branchId">
+            <label for="branchId">Society / branch<span class="req" aria-hidden="true">*</span></label>
+            <select id="branchId" name="branchId" required>
+              <option value="">Loading branches…</option>
+            </select>
+            <div class="error-text"></div>
+          </div>
+
+          <div class="field" data-field="occupation">
+            <label for="occupation">Occupation</label>
+            <input id="occupation" name="occupation" autocomplete="organization-title" maxlength="100" placeholder="Student, teacher, trader…">
+          </div>
+
+          <div class="field" data-field="address">
+            <label for="address">Home address / town</label>
+            <input id="address" name="address" autocomplete="street-address" maxlength="300" placeholder="e.g. Asamankese, Zongo">
+          </div>
+
+          <div id="customFields" class="form-grid full" style="display:contents"></div>
+
+          <div class="fieldset-title"><i class="fa-solid fa-lock" aria-hidden="true"></i> Create your login PIN</div>
+          <div class="field" data-field="pin">
+            <label id="pinLabel">4-digit PIN<span class="req" aria-hidden="true">*</span></label>
+            <div id="pinSlot"></div>
+            <div class="error-text"></div>
+          </div>
+          <div class="field" data-field="pin2">
+            <label id="pin2Label">Confirm PIN<span class="req" aria-hidden="true">*</span></label>
+            <div id="pin2Slot"></div>
+            <div class="error-text"></div>
+          </div>
+          <div class="full">
+            <div class="alert alert-info"><i class="fa-solid fa-key" aria-hidden="true"></i>
+              <p>Keep your PIN private. Avoid easy PINs like 0000 or your birth year. If you forget it, an admin can reset it for you.</p>
+            </div>
+          </div>
+
+          <div class="full">
+            <div id="formError" class="alert alert-danger" role="alert" hidden></div>
+            <button type="submit" class="btn btn-primary btn-block mt-1" id="submitBtn">
+              <i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Submit registration
+            </button>
+            <p class="center small muted mt-2">Already registered? <a href="login.html">Log in</a></p>
+          </div>
+        </div>
+      </form>
+    </div>
+  </main>
+
+  <footer id="site-footer" class="site-footer"></footer>
+
+  <script type="module">
+    import { db, renderShell, esc, api, toast, setupPinGroup, pinGroupHtml, setBusy } from './assets/core.js';
+    import { collection, getDocs, doc, getDoc } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+
+    const session = await renderShell('register');
+    if (session) {
+      location.replace('profile.html');
+    }
+
+    document.getElementById('pinSlot').innerHTML = pinGroupHtml('pin', '4-digit PIN');
+    document.getElementById('pin2Slot').innerHTML = pinGroupHtml('cpin', 'Confirm PIN');
+    const pin = setupPinGroup(document.querySelector('#pinSlot .pin-group'));
+    const pin2 = setupPinGroup(document.querySelector('#pin2Slot .pin-group'));
+
+    const DEFAULT_FIELDS = [
+      { label: 'Home District', key: 'home_district', type: 'text' },
+      { label: 'Birthday', key: 'birthday', type: 'date' },
+      { label: 'Skills and Talents', key: 'skills_talents', type: 'text' }
+    ];
+    let customFields = [];
+
+    async function loadOptions() {
+      const select = document.getElementById('branchId');
+      try {
+        const snap = await getDocs(collection(db, 'branches'));
+        const branches = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+        select.innerHTML = '<option value="">Select your branch</option>' +
+          branches.map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('');
+        if (!branches.length) select.innerHTML = '<option value="">No branches yet — contact an admin</option>';
+      } catch (e) {
+        console.error(e);
+        select.innerHTML = '<option value="">Could not load branches</option>';
+      }
+      try {
+        const s = await getDoc(doc(db, 'settings', 'customFields'));
+        customFields = s.exists() ? (s.data().fields || []) : DEFAULT_FIELDS;
+      } catch { customFields = DEFAULT_FIELDS; }
+      const allowedTypes = ['text', 'date', 'email', 'number', 'tel'];
+      customFields = customFields.filter(f => f && /^[A-Za-z0-9_]{1,60}$/.test(f.key || ''));
+      document.getElementById('customFields').innerHTML = customFields.length
+        ? `<div class="fieldset-title"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> More about you</div>` +
+          customFields.map(f => `
+            <div class="field">
+              <label for="custom_${esc(f.key)}">${esc(f.label || f.key)}</label>
+              <input id="custom_${esc(f.key)}" type="${allowedTypes.includes(f.type) ? f.type : 'text'}" maxlength="300">
+            </div>`).join('')
+        : '';
+    }
+
+    function setFieldError(name, message) {
+      const field = document.querySelector(`[data-field="${name}"]`);
+      if (!field) return;
+      field.classList.toggle('invalid', Boolean(message));
+      const err = field.querySelector('.error-text');
+      if (err) err.textContent = message || '';
+      const input = field.querySelector('input, select');
+      if (input) input.setAttribute('aria-invalid', message ? 'true' : 'false');
+    }
+
+    function clearErrors() {
+      document.querySelectorAll('.field.invalid').forEach(f => f.classList.remove('invalid'));
+      document.getElementById('formError').hidden = true;
+    }
+
+    function validate(data) {
+      const errors = {};
+      if (data.fullName.length < 2) errors.fullName = 'Please enter your full name';
+      const phone = data.contact.replace(/[\s\-().]/g, '');
+      if (!/^(0\d{9}|\+\d{8,15}|233\d{9}|\d{9})$/.test(phone)) errors.contact = 'Enter a valid phone number, e.g. 0244123456';
+      if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(data.email)) errors.email = 'Enter a valid email address';
+      if (!data.branchId) errors.branchId = 'Choose your branch';
+      if (!/^\d{4}$/.test(data.pin)) errors.pin = 'Enter all 4 digits';
+      else if (/^(\d)\1{3}$/.test(data.pin)) errors.pin = 'Choose a PIN that is harder to guess';
+      if (data.pin && data.pin !== data.pin2) errors.pin2 = 'PINs do not match';
+      return errors;
+    }
+
+    document.getElementById('registerForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      clearErrors();
+      const v = id => document.getElementById(id).value.trim();
+      const data = {
+        fullName: v('fullName'), contact: v('contact'), email: v('email'), type: v('type'),
+        branchId: v('branchId'), occupation: v('occupation'), address: v('address'),
+        pin: pin.value(), pin2: pin2.value(), custom: {}
+      };
+      customFields.forEach(f => { const el = document.getElementById(`custom_${f.key}`); if (el && el.value.trim()) data.custom[f.key] = el.value.trim(); });
+
+      const errors = validate(data);
+      if (Object.keys(errors).length) {
+        Object.entries(errors).forEach(([k, m]) => setFieldError(k, m));
+        if (errors.pin) pin.invalid();
+        if (errors.pin2) pin2.invalid();
+        const first = document.querySelector('.field.invalid input, .field.invalid select');
+        if (first) first.focus();
+        return;
+      }
+
+      const btn = document.getElementById('submitBtn');
+      setBusy(btn, true, 'Submitting…');
+      try {
+        const { pin2: _, ...payload } = data;
+        await api('register', payload);
+        document.getElementById('formCard').innerHTML = `
+          <div class="card-body center" style="padding:2.5rem 1.5rem">
+            <div style="width:80px;height:80px;border-radius:50%;background:var(--success-bg);color:var(--success);display:flex;align-items:center;justify-content:center;font-size:2.2rem;margin:0 auto 1rem"><i class="fa-solid fa-check" aria-hidden="true"></i></div>
+            <h2>Thank you, ${esc(data.fullName.split(' ')[0])}!</h2>
+            <p class="muted">Your registration has been received and is <strong>awaiting admin approval</strong>.
+              Once approved, log in with <strong>${esc(data.contact)}</strong> and the PIN you just created.</p>
+            <div class="alert alert-warning" style="text-align:left;max-width:440px;margin:1rem auto"><i class="fa-solid fa-key" aria-hidden="true"></i><p>Remember your PIN — it isn't shown again and staff can't see it.</p></div>
+            <div style="display:flex;gap:.75rem;justify-content:center;flex-wrap:wrap" class="mt-2">
+              <a class="btn btn-primary" href="index.html"><i class="fa-solid fa-house" aria-hidden="true"></i> Back to home</a>
+              <a class="btn btn-ghost" href="login.html">Go to log in</a>
+            </div>
+          </div>`;
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch (err) {
+        const fieldErrors = err.data?.errors || {};
+        Object.entries(fieldErrors).forEach(([k, m]) => setFieldError(k, m));
+        const box = document.getElementById('formError');
+        box.innerHTML = `<i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><p>${esc(err.message)}</p>`;
+        box.hidden = false;
+        toast(err.message, 'error');
+        setBusy(btn, false);
+      }
+    });
+
+    document.querySelectorAll('#registerForm input, #registerForm select').forEach(el => {
+      el.addEventListener('input', () => { const f = el.closest('.field'); if (f) f.classList.remove('invalid'); });
+    });
+
+    loadOptions();
+  </script>
+</body>
+</html>

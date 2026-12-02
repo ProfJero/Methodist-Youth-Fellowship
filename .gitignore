@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+*.log
+firebase-debug.log
+firestore-debug.log
+.dev.vars
+service-account*.json

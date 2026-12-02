@@ -1,0 +1,234 @@
+// Browser tests for the member site and the admin portal. Run with: npm run test:e2e
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { startServer, newPage, resetEmulators, seed, db, fillPin, createAdmin } from './harness.js';
+import { verifyPin } from '../../shared/api/lib/pin.js';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const SHOTS = process.env.E2E_SCREENSHOTS || '';
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const shot = (page, name, full = true) => SHOTS ? page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: full }) : null;
+
+let browser, members, admin;
+before(async () => {
+  browser = await chromium.launch();
+  members = await startServer('members');
+  admin = await startServer('admin');
+});
+after(async () => {
+  await browser?.close();
+  members?.server.close();
+  admin?.server.close();
+});
+beforeEach(async () => { await resetEmulators(); await seed(); });
+
+async function loginAs(page, phone, pin, next = '') {
+  await page.goto(`${members.url}/login.html${next}`);
+  await page.fill('#phone', phone);
+  await fillPin(page, 'pin', pin);
+  await page.click('#loginBtn');
+}
+
+test('visitors can read announcements and the devotion on the home page', async () => {
+  const page = await newPage(browser);
+  await page.goto(`${members.url}/index.html`);
+  await page.waitForSelector('text=Youth Rally on Saturday');
+  await page.waitForSelector('text=I can do all things through Christ.');
+  assert.ok(await page.isVisible('text=Become a member'));
+  assert.ok(await page.isVisible('#quoteText'));
+  const html = await page.content();
+  assert.ok(!html.includes('Kofi Boateng'), 'no member data on the public page');
+  await shot(page, 'home-desktop');
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test('visitors see a locked community page and no member data is fetched', async () => {
+  const page = await newPage(browser);
+  const firestoreCalls = [];
+  page.on('request', r => { if (r.url().includes('8080') && r.postData()?.includes('members')) firestoreCalls.push(r.url()); });
+  await page.goto(`${members.url}/directory.html`);
+  await page.waitForSelector('text=Members only');
+  const html = await page.content();
+  for (const name of ['Kofi Boateng', 'Esi Owusu', '0201112222']) assert.ok(!html.includes(name), name);
+  assert.equal(firestoreCalls.length, 0);
+  await shot(page, 'directory-locked');
+  await page.context().close();
+});
+
+test('even a hand-crafted Firestore query from a visitor is denied', async () => {
+  const page = await newPage(browser);
+  await page.goto(`${members.url}/index.html`);
+  await page.waitForSelector('text=Youth Rally on Saturday');
+  const result = await page.evaluate(async () => {
+    const { db } = await import('/assets/core.js');
+    const fs = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js');
+    try {
+      const snap = await fs.getDocs(fs.collection(db, 'members'));
+      return `leaked ${snap.size}`;
+    } catch (e) { return e.code; }
+  });
+  assert.equal(result, 'permission-denied');
+  await page.context().close();
+});
+
+test('registration creates a pending member; login waits for approval', async () => {
+  const page = await newPage(browser);
+  await page.goto(`${members.url}/register.html`);
+  await page.waitForSelector('#branchId option[value="b2"]', { state: 'attached' });
+  await page.click('#submitBtn');
+  assert.ok(await page.isVisible('[data-field="fullName"].invalid'), 'client-side validation');
+
+  await page.fill('#fullName', 'Abena Asante');
+  await page.fill('#contact', '024 555 1234');
+  await page.fill('#email', 'abena@example.com');
+  await page.selectOption('#branchId', 'b2');
+  await page.fill('#occupation', 'Student');
+  await page.fill('#custom_home_district', 'West Akim');
+  await fillPin(page, 'pin', '4826');
+  await fillPin(page, 'cpin', '4826');
+  await shot(page, 'register-filled');
+  await page.click('#submitBtn');
+  await page.waitForSelector('text=awaiting admin approval');
+
+  const [m] = await db.query('members', [['contact', '==', '0245551234']]);
+  assert.equal(m.fullName, 'Abena Asante');
+  assert.equal(m.approvalStatus, 'pending');
+  assert.equal(m.home_district, 'West Akim');
+  assert.equal(m.pin, undefined);
+
+  await loginAs(page, '0245551234', '4826');
+  await page.waitForSelector('text=Awaiting approval');
+  assert.ok(page.url().includes('login.html'));
+  await page.context().close();
+});
+
+test('approved member: directory, profile modal, XSS-safe rendering, chat, logout', async () => {
+  const page = await newPage(browser);
+  await loginAs(page, '0201112222', '0000');
+  await page.waitForSelector('text=Phone number or PIN is incorrect');
+
+  await loginAs(page, '0201112222', '2580');
+  await page.waitForURL(/directory\.html/);
+  await page.waitForSelector('.member-card');
+  const names = await page.$$eval('.member-name', els => els.map(e => e.textContent.trim()));
+  assert.ok(names.some(n => n.startsWith('Esi Owusu')));
+  assert.ok(!names.some(n => n.includes('Pending Person')), 'pending registrations are hidden');
+  assert.equal(await page.evaluate(() => window.__xss), undefined, 'stored XSS payload did not execute');
+  assert.ok(names.some(n => n.includes('<img src=x')), 'payload rendered as text');
+
+  await page.fill('#search', 'bank');
+  await page.waitForFunction(() => document.querySelectorAll('.member-card').length === 1);
+  await shot(page, 'directory-member');
+  await page.click('.member-card');
+  await page.waitForSelector('.modal >> text=Member profile');
+  await page.click('#profileChat');
+  await page.waitForSelector('#chatPanel.open');
+  await page.fill('#chatInput', 'Hello Esi, see you at the rally!');
+  await page.press('#chatInput', 'Enter');
+  await page.waitForSelector('.msg.sent >> text=Hello Esi');
+  await shot(page, 'chat-open', false);
+
+  const res = await fetch(`http://${process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080'}/v1/projects/methodist-youth-fellowship/databases/(default)/documents/chats/esi_kofi/messages`, { headers: { authorization: 'Bearer owner' } });
+  const body = await res.json();
+  assert.equal(body.documents?.length, 1);
+
+  await page.click('#closeChat');
+  await page.click('.main-nav [data-logout]');
+  await page.waitForURL(/index\.html/);
+  await page.goto(`${members.url}/directory.html`);
+  await page.waitForSelector('text=Members only');
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test('member can edit profile and change PIN', async () => {
+  const page = await newPage(browser);
+  await loginAs(page, '0203334444', '1357', '?next=profile.html');
+  await page.waitForURL(/profile\.html/);
+  await page.waitForSelector('#profileForm');
+  await page.fill('#occupation', 'Accountant');
+  await page.fill('#custom_home_district', 'Asamankese');
+  await page.click('#saveBtn');
+  await page.waitForSelector('text=Profile saved');
+  const esi = await db.get('members/esi');
+  assert.equal(esi.occupation, 'Accountant');
+  assert.equal(esi.home_district, 'Asamankese');
+  await shot(page, 'profile');
+
+  await page.click('#changePinBtn');
+  await fillPin(page, 'cur', '1357');
+  await fillPin(page, 'new', '8642');
+  await fillPin(page, 'cnf', '8642');
+  await page.click('#pinSave');
+  await page.waitForSelector('text=Your PIN has been changed');
+  const secret = await db.get('memberSecrets/esi');
+  assert.ok(await verifyPin('8642', secret.pinHash));
+  await page.context().close();
+});
+
+test('mobile layout: bottom tab bar and no horizontal scrolling', async () => {
+  const page = await newPage(browser, { mobile: true });
+  for (const p of ['index.html', 'register.html', 'login.html', 'directory.html']) {
+    await page.goto(`${members.url}/${p}`);
+    await page.waitForSelector('.tabbar a');
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(overflow <= 0, `${p} overflows by ${overflow}px`);
+  }
+  await page.goto(`${members.url}/index.html`);
+  await page.waitForSelector('text=Youth Rally on Saturday');
+  await shot(page, 'home-mobile');
+  await page.context().close();
+});
+
+test('admin: random accounts are refused; super admin resets a PIN without ever storing it in plain text', async () => {
+  await createAdmin('random@example.com', 'password123', null);
+  await createAdmin('boss@example.com', 'password123', { role: 'super_admin', email: 'boss@example.com', fullName: 'Boss' });
+
+  const page = await newPage(browser);
+  page.on('dialog', d => d.accept());
+  await page.goto(`${admin.url}/index.html`);
+  await page.fill('#loginEmail', 'random@example.com');
+  await page.fill('#loginPassword', 'password123');
+  await page.click('#loginBtn');
+  await page.waitForSelector('text=does not have admin access');
+  assert.ok(await page.isVisible('#loginContainer'));
+
+  await page.reload();
+  await page.fill('#loginEmail', 'boss@example.com');
+  await page.fill('#loginPassword', 'password123');
+  await page.click('#loginBtn');
+  await page.waitForSelector('#dashboardContainer', { state: 'visible' });
+  await shot(page, 'admin-dashboard', false);
+
+  // The legacy plain-text PIN is migrated automatically when the super admin loads members.
+  for (let i = 0; i < 40; i++) {
+    const legacy = await db.get('members/legacy');
+    if (legacy.pin === undefined) break;
+    await new Promise(r => setTimeout(r, 250));
+  }
+  assert.equal((await db.get('members/legacy')).pin, undefined);
+  assert.ok(await verifyPin('7531', (await db.get('memberSecrets/legacy')).pinHash));
+
+  // Reset Kofi's PIN from the members table; the new PIN is shown once and only its hash is stored.
+  await page.click('.nav-item[data-tab="members"]');
+  await page.click('.reset-pin[data-id="kofi"]');
+  const newPin = (await page.textContent('.pin-number', { timeout: 10000 })).trim();
+  assert.match(newPin, /^\d{4}$/);
+  await shot(page, 'admin-pin-reset', false);
+  const kofi = await db.get('members/kofi');
+  assert.equal(kofi.pin, undefined);
+  assert.ok(await verifyPin(newPin, (await db.get('memberSecrets/kofi')).pinHash));
+  const notes = await db.query('notifications', [['memberId', '==', 'kofi']]);
+  assert.ok(notes.every(n => !String(n.message).includes(newPin)), 'PIN never written to notifications');
+
+  // ...and Kofi can log in with it on the member site.
+  const memberPage = await newPage(browser);
+  await loginAs(memberPage, '0201112222', newPin);
+  await memberPage.waitForURL(/directory\.html/);
+  await memberPage.context().close();
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
