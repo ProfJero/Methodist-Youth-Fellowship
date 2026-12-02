@@ -8,6 +8,7 @@ import { handle } from '../../shared/api/router.js';
 import { Firestore } from '../../shared/api/lib/firestore.js';
 import { hashPin } from '../../shared/api/lib/pin.js';
 import { serviceAccount } from '../helpers/keys.js';
+import { startFakeSms } from '../helpers/fake-sms.js';
 
 export const PROJECT = 'methodist-youth-fellowship';
 export const FS_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
@@ -15,7 +16,9 @@ export const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const FIREBASE_SDK = join(ROOT, 'node_modules/firebase');
 
+export const sms = await startFakeSms();
 export const apiEnv = {
+  ...sms.env,
   FIRESTORE_EMULATOR_HOST: FS_HOST,
   FIREBASE_AUTH_EMULATOR_HOST: AUTH_HOST,
   FIREBASE_PROJECT_ID: PROJECT,

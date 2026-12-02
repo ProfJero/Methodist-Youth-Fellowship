@@ -5,6 +5,7 @@ import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.
 import { getFirestore, collection, addDoc, getDocs, query, where, orderBy, deleteDoc, doc, updateDoc, getDoc, setDoc, onSnapshot, writeBatch, limit, deleteField, connectFirestoreEmulator } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, sendPasswordResetEmail, createUserWithEmailAndPassword, inMemoryPersistence, setPersistence, connectAuthEmulator } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { hashPin } from "./js/pin.js";
+import { smsPages, unknownPlaceholders, renderSms, SMS_FIELDS, MAX_SMS_LENGTH } from "./js/sms.js";
 
 // Firebase Config
 const firebaseConfig = {
@@ -849,13 +850,25 @@ async function resetMemberPIN(memberId) {
         return;
     }
     
-    const confirmReset = confirm(
+    await loadSmsStatus();
+    let choice = 'screen';
+    if (smsStatus?.configured) {
+        choice = await choosePinDelivery(member);
+        if (!choice) return;
+    } else if (!confirm(
         `Reset PIN for ${member.fullName}?\n\n` +
         `A new random PIN will be generated and shown to you once. ` +
         `Share it with the member privately (e.g. by phone); they can change it in their profile.`
-    );
-    
-    if (!confirmReset) return;
+    )) return;
+    if (choice === 'sms') {
+        try {
+            const res = await adminApi('admin/pin-reset-sms', { memberId });
+            showToast(`📱 New PIN sent to ${member.fullName} by SMS (${res.phone})`, 'success');
+        } catch (error) {
+            showToast("PIN not changed: " + error.message, 'error');
+        }
+        return;
+    }
     const newPin = generatePin();
     
     try {
@@ -1218,10 +1231,25 @@ async function processPinResetRequest(requestId, action) {
             `Requested by: ${request.requestedBy || '—'} (${request.requestedPhone || '—'})\n` +
             `Registered phone: ${request.memberPhone || '—'}\n\n` +
             `Only continue if you have confirmed this is really the member. ` +
-            `A new PIN will be shown to you once — give it to them privately.`
+            `You'll then choose to text the new PIN to them or see it once yourself.`
         );
         
         if (!confirmReset) return;
+        await loadSmsStatus();
+        const member = membersList.find(m => m.id === request.memberId) || { fullName: request.memberName, contact: request.memberPhone };
+        const choice = smsStatus?.configured ? await choosePinDelivery(member) : 'screen';
+        if (!choice) return;
+        if (choice === 'sms') {
+            try {
+                const res = await adminApi('admin/pin-reset-sms', { memberId: request.memberId, requestId });
+                showToast(`📱 New PIN sent to ${request.memberName} by SMS (${res.phone})`, 'success');
+                renderPinResetRequestsPage();
+                updatePinResetBadge();
+            } catch (error) {
+                showToast("PIN not changed: " + error.message, 'error');
+            }
+            return;
+        }
         const newPin = generatePin();
         
         try {
@@ -2726,6 +2754,8 @@ async function loadTabContent() {
         renderPinResetRequestsPage();
     } else if (activeTab === 'settings') {
         renderSettingsTab();
+    } else if (activeTab === 'sms') {
+        renderSmsPage();
     }
 }
 
@@ -2875,3 +2905,334 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 initApp();
+// ==================== SMS (ProfJero Connect) ====================
+// All SMS goes through the server API (/api/admin/...), which holds the ProfJero key
+// and looks up members' phone numbers itself — the browser never sees the key.
+let smsStatus = null;          // { configured, senderId, availableUnits, lowBalance }
+let smsHistory = [];
+let smsSelected = new Set();
+
+async function adminApi(path, body, method = 'POST') {
+    const idToken = await auth.currentUser.getIdToken();
+    let res;
+    try {
+        res = await fetch(`/api/${path}`, {
+            method,
+            headers: { 'content-type': 'application/json', authorization: `Bearer ${idToken}` },
+            body: method === 'GET' ? undefined : JSON.stringify(body || {})
+        });
+    } catch {
+        throw new Error('You appear to be offline.');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+        const err = new Error(data.error || (res.status === 404 ? 'The server API is not deployed yet.' : 'Something went wrong. Please try again.'));
+        err.status = res.status;
+        err.code = data.code;
+        throw err;
+    }
+    return data;
+}
+
+async function loadSmsStatus(force = false) {
+    if (smsStatus && !force) return smsStatus;
+    try {
+        smsStatus = await adminApi('admin/sms/status', null, 'GET');
+    } catch (e) {
+        smsStatus = { configured: false, error: e.message };
+    }
+    return smsStatus;
+}
+
+async function loadSmsHistory() {
+    try {
+        const base = collection(db, 'smsBatches');
+        const q = currentUserData?.role === 'super_admin'
+            ? query(base, orderBy('createdAt', 'desc'), limit(50))
+            : query(base, where('branchId', '==', currentUserData?.branchId || '__none__'));
+        const snap = await getDocs(q);
+        smsHistory = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 50);
+    } catch (e) {
+        console.error('Could not load SMS history', e);
+        smsHistory = [];
+    }
+}
+
+function maskPhone(p) {
+    const s = String(p || '');
+    return s.length >= 7 ? `${s.slice(0, 3)}****${s.slice(-3)}` : s;
+}
+
+function smsStatusBadge(status) {
+    const map = { completed: ['#e8f5e9', '#2e7d32'], partial: ['#fff8e1', '#b26a00'], failed: ['#ffebee', '#c62828'], scheduled: ['#e3f2fd', '#1565c0'] };
+    const [bg, fg] = map[status] || ['#f1f0f9', '#241a6b'];
+    return `<span class="status-badge" style="background:${bg};color:${fg};">${escapeHtml(status || 'sent')}</span>`;
+}
+
+function smsApprovedMembers() {
+    return membersList.filter(m => m.approvalStatus === 'approved'
+        && (currentUserData?.role === 'super_admin' || m.branchId === currentUserData?.branchId));
+}
+
+async function renderSmsPage() {
+    const container = document.getElementById('tabContent');
+    if (!container) return;
+    container.innerHTML = `<div class="loading-spinner"><i class="fas fa-spinner fa-pulse"></i><p>Loading SMS…</p></div>`;
+    const [status] = await Promise.all([loadSmsStatus(true), loadSmsHistory()]);
+    if (activeTab !== 'sms') return;
+    const isSuper = currentUserData?.role === 'super_admin';
+    const myBranch = branchesList.find(b => b.id === currentUserData?.branchId);
+    const approved = smsApprovedMembers();
+
+    const statusCard = !status.configured ? `
+        <div class="sms-card sms-warn">
+            <i class="fas fa-triangle-exclamation"></i>
+            <div><strong>SMS is not set up yet.</strong>
+            <p>${status.error ? escapeHtml(status.error) : 'Add <code>PROFJERO_SMS_API_KEY</code> and <code>PROFJERO_SMS_SENDER_ID</code> to the Cloudflare Pages project settings, then redeploy.'}</p></div>
+        </div>` : `
+        <div class="sms-stats">
+            <div class="sms-stat"><span class="sms-stat-label">Sender ID</span><span class="sms-stat-value">${escapeHtml(status.senderId)}</span></div>
+            <div class="sms-stat ${status.lowBalance ? 'low' : ''}"><span class="sms-stat-label">Units available</span>
+                <span class="sms-stat-value" id="smsBalance">${status.availableUnits == null ? '—' : Number(status.availableUnits).toLocaleString()}</span>
+                ${status.lowBalance ? '<span class="sms-stat-note">Low balance — top up in your ProfJero dashboard</span>' : ''}
+                ${status.balanceError ? `<span class="sms-stat-note">${escapeHtml(status.balanceError)}</span>` : ''}</div>
+            <div class="sms-stat"><span class="sms-stat-label">Approved members</span><span class="sms-stat-value">${approved.length}</span></div>
+        </div>`;
+
+    container.innerHTML = `
+        ${statusCard}
+        <div class="sms-layout">
+            <form id="smsForm" class="sms-card" novalidate>
+                <h3><i class="fas fa-paper-plane"></i> New message</h3>
+                <div class="form-group">
+                    <label for="smsAudience">Send to</label>
+                    <select id="smsAudience">
+                        <option value="all">${isSuper ? 'All approved members' : `All approved members of ${escapeHtml(myBranch?.name || 'my branch')}`}</option>
+                        ${isSuper ? '<option value="branch">Approved members of one branch</option>' : ''}
+                        <option value="members">Selected members…</option>
+                    </select>
+                </div>
+                <div class="form-group" id="smsBranchGroup" hidden>
+                    <label for="smsBranch">Branch</label>
+                    <select id="smsBranch">${branchesList.map(b => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join('')}</select>
+                </div>
+                <div class="form-group" id="smsTypeGroup">
+                    <label for="smsType">Membership type</label>
+                    <select id="smsType"><option value="">Any</option><option value="regular">Regular</option><option value="distant">Distant</option></select>
+                </div>
+                <div class="form-group" id="smsPickGroup" hidden>
+                    <label for="smsPickSearch">Members <span id="smsPickCount" class="sms-muted"></span></label>
+                    <input id="smsPickSearch" type="search" placeholder="Search by name or phone">
+                    <div id="smsPickList" class="sms-pick-list"></div>
+                </div>
+                <div class="form-group">
+                    <label for="smsMessage">Message</label>
+                    <div class="sms-fields">Insert:
+                        ${SMS_FIELDS.map(f => `<button type="button" class="sms-chip" data-field="${f}">{${f}}</button>`).join('')}
+                    </div>
+                    <textarea id="smsMessage" rows="6" maxlength="${MAX_SMS_LENGTH}" placeholder="Hello {first_name}, youth rally this Saturday at 4pm. God bless!"></textarea>
+                    <div class="sms-meta"><span id="smsCounter">0 characters · 0 SMS pages</span><span id="smsUnicode"></span></div>
+                </div>
+                <div class="sms-preview" id="smsPreview" hidden><span class="sms-muted">Preview</span><p></p></div>
+                <div class="checkbox-group">
+                    <input type="checkbox" id="smsScheduleToggle"><label for="smsScheduleToggle">Schedule for later</label>
+                </div>
+                <div class="form-group" id="smsScheduleGroup" hidden>
+                    <label for="smsScheduleAt">Send at</label>
+                    <input type="datetime-local" id="smsScheduleAt">
+                </div>
+                <div id="smsEstimate" class="sms-estimate" hidden></div>
+                <div class="sms-actions">
+                    <button type="button" id="smsEstimateBtn" class="btn-outline" ${status.configured ? '' : 'disabled'}><i class="fas fa-calculator"></i> Check cost</button>
+                    <button type="submit" id="smsSendBtn" class="btn-gold" ${status.configured ? '' : 'disabled'}><i class="fas fa-paper-plane"></i> Send</button>
+                </div>
+            </form>
+            <div class="sms-card">
+                <h3><i class="fas fa-clock-rotate-left"></i> Recent messages</h3>
+                <div class="table-responsive">
+                    <table class="data-table sms-history">
+                        <thead><tr><th>Message</th><th>To</th><th>Status</th><th>Date</th><th></th></tr></thead>
+                        <tbody>
+                        ${smsHistory.length === 0 ? `<tr><td colspan="5"><div class="empty-state"><i class="fas fa-comment-sms"></i><p>No messages sent yet.</p></div></td></tr>` : ''}
+                        ${smsHistory.map(h => `
+                            <tr>
+                                <td class="sms-history-msg">${escapeHtml(h.message || '')}</td>
+                                <td>${escapeHtml(h.audience || '')}<br><small class="sms-muted">${Number(h.recipients || 0)} recipient${h.recipients === 1 ? '' : 's'}${h.deliveredCount ? ` · ${Number(h.deliveredCount)} delivered` : ''}${h.failedCount ? ` · ${Number(h.failedCount)} failed` : ''}</small></td>
+                                <td>${smsStatusBadge(h.scheduled ? 'scheduled' : h.status)}</td>
+                                <td><small>${h.scheduleAt ? `Scheduled for<br>${escapeHtml(new Date(h.scheduleAt).toLocaleString())}` : escapeHtml(h.createdAt ? new Date(h.createdAt).toLocaleString() : '—')}</small><br><small class="sms-muted">${escapeHtml(h.sentBy || '')}</small></td>
+                                <td>${h.providerBatchId ? `<button class="action-btn sms-refresh" data-id="${escapeHtml(h.id)}" title="Refresh delivery status"><i class="fas fa-rotate"></i></button>` : ''}</td>
+                            </tr>`).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>`;
+
+    const $ = id => document.getElementById(id);
+    const audienceSel = $('smsAudience');
+    const msgBox = $('smsMessage');
+    let requestId = crypto.randomUUID();
+    let lastEstimateKey = null;
+
+    const payload = () => {
+        const type = audienceSel.value;
+        const audience = { type };
+        if (type === 'branch') audience.branchId = $('smsBranch').value;
+        if (type === 'members') audience.memberIds = [...smsSelected];
+        else if ($('smsType').value) audience.memberType = $('smsType').value;
+        const body = { message: msgBox.value.trim(), audience };
+        if ($('smsScheduleToggle').checked && $('smsScheduleAt').value) body.scheduleAt = new Date($('smsScheduleAt').value).toISOString();
+        return body;
+    };
+
+    const invalidate = () => { $('smsEstimate').hidden = true; lastEstimateKey = null; };
+
+    const renderPickList = () => {
+        const term = $('smsPickSearch').value.trim().toLowerCase();
+        const list = approved.filter(m => !term || (m.fullName || '').toLowerCase().includes(term) || (m.contact || '').includes(term)).slice(0, 200);
+        $('smsPickList').innerHTML = list.length ? list.map(m => `
+            <label class="sms-pick"><input type="checkbox" value="${escapeHtml(m.id)}" ${smsSelected.has(m.id) ? 'checked' : ''}>
+                <span>${escapeHtml(m.fullName || 'Unnamed')}</span><small>${escapeHtml(m.contact || 'no phone')} · ${escapeHtml(m.branchName || '')}</small></label>`).join('')
+            : '<p class="sms-muted" style="padding:.75rem">No approved members match.</p>';
+        $('smsPickCount').textContent = smsSelected.size ? `(${smsSelected.size} selected)` : '';
+    };
+
+    const updateCounter = () => {
+        const msg = msgBox.value;
+        const sample = approved[0] ? { first_name: (approved[0].fullName || 'Ama').split(' ')[0], name: approved[0].fullName || 'Ama Mensah', branch: approved[0].branchName || 'MYF' } : { first_name: 'Ama', name: 'Ama Mensah', branch: 'MYF' };
+        const rendered = renderSms(msg, sample);
+        const info = smsPages(rendered);
+        $('smsCounter').textContent = `${msg.length} / ${MAX_SMS_LENGTH} characters · about ${info.pages} SMS page${info.pages === 1 ? '' : 's'} per person`;
+        $('smsUnicode').textContent = info.unicode ? 'Contains emoji/special characters: 70 characters per page' : '';
+        const unknown = unknownPlaceholders(msg);
+        const preview = $('smsPreview');
+        preview.hidden = !msg.trim();
+        preview.querySelector('p').textContent = unknown.length ? `Unknown field: ${unknown.map(f => `{${f}}`).join(', ')}` : rendered;
+        preview.classList.toggle('bad', unknown.length > 0);
+        invalidate();
+    };
+
+    audienceSel.addEventListener('change', () => {
+        $('smsBranchGroup').hidden = audienceSel.value !== 'branch';
+        $('smsPickGroup').hidden = audienceSel.value !== 'members';
+        $('smsTypeGroup').hidden = audienceSel.value === 'members';
+        if (audienceSel.value === 'members') renderPickList();
+        invalidate();
+    });
+    ['smsBranch', 'smsType', 'smsScheduleAt'].forEach(id => $(id).addEventListener('change', invalidate));
+    $('smsScheduleToggle').addEventListener('change', e => { $('smsScheduleGroup').hidden = !e.target.checked; invalidate(); });
+    $('smsPickSearch').addEventListener('input', renderPickList);
+    $('smsPickList').addEventListener('change', e => {
+        if (e.target.type !== 'checkbox') return;
+        e.target.checked ? smsSelected.add(e.target.value) : smsSelected.delete(e.target.value);
+        $('smsPickCount').textContent = smsSelected.size ? `(${smsSelected.size} selected)` : '';
+        invalidate();
+    });
+    msgBox.addEventListener('input', updateCounter);
+    document.querySelectorAll('.sms-chip').forEach(chip => chip.addEventListener('click', () => {
+        const token = `{${chip.dataset.field}}`;
+        const { selectionStart: a, selectionEnd: b, value } = msgBox;
+        msgBox.value = value.slice(0, a) + token + value.slice(b);
+        msgBox.focus();
+        msgBox.selectionStart = msgBox.selectionEnd = a + token.length;
+        updateCounter();
+    }));
+
+    const validate = () => {
+        const body = payload();
+        if (!body.message) { showToast('Write a message first', 'warning'); msgBox.focus(); return null; }
+        if (unknownPlaceholders(body.message).length) { showToast(`You can only use ${SMS_FIELDS.map(f => `{${f}}`).join(', ')}`, 'warning'); return null; }
+        if (body.audience.type === 'members' && !body.audience.memberIds.length) { showToast('Select at least one member', 'warning'); return null; }
+        if ($('smsScheduleToggle').checked && !body.scheduleAt) { showToast('Choose when to send', 'warning'); return null; }
+        return body;
+    };
+
+    const estimate = async body => {
+        const est = await adminApi('admin/sms/estimate', body);
+        const box = $('smsEstimate');
+        box.hidden = false;
+        box.className = `sms-estimate ${est.sufficient ? '' : 'bad'}`;
+        box.innerHTML = `<strong>${est.recipients.toLocaleString()}</strong> recipient${est.recipients === 1 ? '' : 's'} · <strong>${Number(est.units).toLocaleString()}</strong> unit${est.units === 1 ? '' : 's'}
+            · ${Number(est.availableUnits).toLocaleString()} available
+            ${est.skipped ? `<br><small>${est.skipped} member${est.skipped === 1 ? '' : 's'} skipped (no valid phone number)</small>` : ''}
+            ${est.sufficient ? '' : '<br><strong>Not enough units — top up your ProfJero wallet first.</strong>'}`;
+        lastEstimateKey = JSON.stringify(body);
+        return est;
+    };
+
+    $('smsEstimateBtn').addEventListener('click', async () => {
+        const body = validate();
+        if (!body) return;
+        const btn = $('smsEstimateBtn');
+        btn.disabled = true;
+        try { await estimate(body); } catch (e) { showToast(e.message, 'error'); } finally { btn.disabled = false; }
+    });
+
+    $('smsForm').addEventListener('submit', async e => {
+        e.preventDefault();
+        const body = validate();
+        if (!body) return;
+        const btn = $('smsSendBtn');
+        btn.disabled = true;
+        const original = btn.innerHTML;
+        btn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Sending…';
+        try {
+            const est = await estimate(body);
+            if (!est.sufficient) return;
+            const when = body.scheduleAt ? `on ${new Date(body.scheduleAt).toLocaleString()}` : 'now';
+            if (!confirm(`Send this SMS ${when} to ${est.recipients} member${est.recipients === 1 ? '' : 's'}?\n\nIt will use about ${est.units} unit${est.units === 1 ? '' : 's'}.\n\nExample:\n${est.sample}`)) return;
+            const res = await adminApi('admin/sms/send', { ...body, requestId });
+            showToast(res.batch?.scheduled ? '📅 SMS scheduled' : `✅ SMS sent to ${res.batch?.recipients ?? est.recipients} member(s)`, 'success');
+            requestId = crypto.randomUUID();
+            smsSelected = new Set();
+            await renderSmsPage();
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            if (document.body.contains(btn)) { btn.disabled = false; btn.innerHTML = original; }
+        }
+    });
+
+    document.querySelectorAll('.sms-refresh').forEach(b => b.addEventListener('click', async () => {
+        b.disabled = true;
+        try {
+            await adminApi('admin/sms/batch', { id: b.dataset.id });
+            await renderSmsPage();
+        } catch (err) {
+            showToast(err.message, 'error');
+            b.disabled = false;
+        }
+    }));
+}
+
+/** Asks how a new PIN should reach the member. Resolves 'sms', 'screen' or null (cancelled). */
+function choosePinDelivery(member) {
+    return new Promise(resolve => {
+        const canSms = smsStatus?.configured && /^0\d{9}$/.test(String(member.contact || '').replace(/[\s-]/g, '').replace(/^(\+?233)/, '0'));
+        const modal = document.createElement('div');
+        modal.className = 'modal-overlay';
+        modal.innerHTML = `
+            <div class="modal-container" style="max-width: 460px;">
+                <div class="modal-header"><h3><i class="fas fa-key"></i> Reset PIN</h3><button class="modal-close">&times;</button></div>
+                <div class="modal-body">
+                    <p>A new random PIN will be created for <strong>${escapeHtml(member.fullName || 'this member')}</strong>. How should they get it?</p>
+                    <div class="pin-choice">
+                        <button type="button" class="pin-choice-btn" data-choice="sms" ${canSms ? '' : 'disabled'}>
+                            <i class="fas fa-comment-sms"></i>
+                            <span><strong>Text it to the member</strong><small>${canSms ? `Sent by SMS to ${escapeHtml(maskPhone(member.contact))}. You won't see the PIN.` : (smsStatus?.configured ? 'No valid phone number on record.' : 'SMS is not set up yet.')}</small></span>
+                        </button>
+                        <button type="button" class="pin-choice-btn" data-choice="screen">
+                            <i class="fas fa-eye"></i>
+                            <span><strong>Show it to me</strong><small>Shown once on this screen; give it to the member privately.</small></span>
+                        </button>
+                    </div>
+                </div>
+            </div>`;
+        const done = v => { modal.remove(); resolve(v); };
+        modal.querySelector('.modal-close').addEventListener('click', () => done(null));
+        modal.addEventListener('click', e => { if (e.target === modal) done(null); });
+        modal.querySelectorAll('.pin-choice-btn').forEach(b => b.addEventListener('click', () => done(b.dataset.choice)));
+        document.body.appendChild(modal);
+    });
+}

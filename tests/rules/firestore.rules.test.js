@@ -45,6 +45,9 @@ beforeEach(async () => {
     await setDoc(doc(db, 'onlineStatus', 'bob'), { memberId: 'bob', memberName: 'Bob', isOnline: true });
     await setDoc(doc(db, 'chats', 'alice_bob', 'messages', 'msg1'), { text: 'hi', senderId: 'bob', receiverId: 'alice', read: false, timestamp: new Date() });
     await setDoc(doc(db, 'rateLimits', 'k'), { count: 1 });
+    await setDoc(doc(db, 'pinResetCodes', 'alice'), { codeHash: 'x', attempts: 0 });
+    await setDoc(doc(db, 'smsBatches', 'all1'), { message: 'Hi all', branchId: null });
+    await setDoc(doc(db, 'smsBatches', 'b1msg'), { message: 'Hi b1', branchId: 'b1' });
   });
 });
 
@@ -216,4 +219,18 @@ test('only the super admin manages branches and admin accounts', async () => {
   await assertFails(updateDoc(doc(branchAdmin(), 'users', 'branch1'), { role: 'super_admin' }));
   await assertSucceeds(updateDoc(doc(branchAdmin(), 'users', 'branch1'), { fullName: 'Branch Leader' }));
   await assertFails(deleteDoc(doc(superAdmin(), 'users', 'super1')), 'super admin cannot delete themself');
+});
+
+test('SMS reset codes are server-only; SMS history is admin-only and read-only', async () => {
+  for (const db of [visitor(), member('alice'), stranger(), superAdmin()]) {
+    await assertFails(getDoc(doc(db, 'pinResetCodes', 'alice')));
+    await assertFails(setDoc(doc(db, 'pinResetCodes', 'alice'), { codeHash: 'y' }));
+  }
+  await assertSucceeds(getDoc(doc(superAdmin(), 'smsBatches', 'all1')));
+  await assertSucceeds(getDocs(collection(superAdmin(), 'smsBatches')));
+  await assertSucceeds(getDoc(doc(branchAdmin(), 'smsBatches', 'b1msg')));
+  await assertFails(getDoc(doc(branchAdmin(), 'smsBatches', 'all1')));
+  await assertSucceeds(getDocs(query(collection(branchAdmin(), 'smsBatches'), where('branchId', '==', 'b1'))));
+  for (const db of [visitor(), member('alice'), stranger()]) await assertFails(getDoc(doc(db, 'smsBatches', 'all1')));
+  await assertFails(setDoc(doc(superAdmin(), 'smsBatches', 'x'), { message: 'fake' }));
 });

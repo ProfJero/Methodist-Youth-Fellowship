@@ -104,7 +104,7 @@
       }
     });
 
-    document.getElementById('forgotBtn').addEventListener('click', () => {
+    function openAdminRequest() {
       const m = openModal({
         title: '<i class="fa-solid fa-key" aria-hidden="true"></i> Request a PIN reset',
         body: `<form id="resetForm" class="modal-body" novalidate>
@@ -146,6 +146,109 @@
           setBusy(btn, false);
         }
       });
+    }
+
+    let smsAvailable = null;
+    async function smsEnabled() {
+      if (smsAvailable !== null) return smsAvailable;
+      try {
+        const r = await fetch('/api/health', { cache: 'no-store' });
+        smsAvailable = r.ok && (await r.json()).sms === true;
+      } catch { smsAvailable = false; }
+      return smsAvailable;
+    }
+
+    function errorHtml(msg) {
+      return `<i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><p>${esc(msg)}</p>`;
+    }
+
+    function openSmsReset() {
+      const m = openModal({
+        title: '<i class="fa-solid fa-comment-sms" aria-hidden="true"></i> Reset your PIN',
+        body: `<div class="modal-body">
+            <form id="smsStep1" novalidate>
+              <p class="muted small">We'll text a 6-digit code to your registered phone number. Enter it here to choose a new PIN.</p>
+              <div class="field mt-2"><label for="smsPhone">Registered phone number</label>
+                <input id="smsPhone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="0244123456" required value="${esc(document.getElementById('phone').value)}"></div>
+              <div id="smsErr1" class="alert alert-danger mt-2" role="alert" hidden></div>
+              <button type="submit" id="smsSendBtn" class="btn btn-primary btn-block mt-2"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Text me a code</button>
+            </form>
+            <form id="smsStep2" novalidate hidden>
+              <div class="alert alert-info"><i class="fa-solid fa-circle-info" aria-hidden="true"></i><p id="smsSentMsg"></p></div>
+              <div class="field mt-2"><label for="smsCode">6-digit code</label>
+                <input id="smsCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" placeholder="123456" required style="letter-spacing:.35em;font-size:1.2rem;text-align:center"></div>
+              <div class="field mt-2"><label>New PIN</label><div id="smsNewSlot"></div></div>
+              <div class="field mt-2"><label>Confirm new PIN</label><div id="smsCnfSlot"></div></div>
+              <div id="smsErr2" class="alert alert-danger mt-2" role="alert" hidden></div>
+              <button type="submit" id="smsVerifyBtn" class="btn btn-primary btn-block mt-2"><i class="fa-solid fa-key" aria-hidden="true"></i> Set new PIN &amp; log in</button>
+              <p class="center small mt-1"><button type="button" class="link-btn" id="smsBack">Didn't get it? Send again</button></p>
+            </form>
+            <p class="center small mt-2 muted">Can't receive SMS? <button type="button" class="link-btn" id="askAdmin">Ask an admin instead</button></p>
+          </div>`
+      });
+      const $ = s => m.el.querySelector(s);
+      $('#smsNewSlot').innerHTML = pinGroupHtml('smsnew', 'New PIN');
+      $('#smsCnfSlot').innerHTML = pinGroupHtml('smscnf', 'Confirm new PIN');
+      const newPin = setupPinGroup($('#smsNewSlot .pin-group'));
+      const cnfPin = setupPinGroup($('#smsCnfSlot .pin-group'));
+      const showErr = (box, msg) => { $(box).innerHTML = errorHtml(msg); $(box).hidden = false; };
+      $('#askAdmin').addEventListener('click', () => { m.close(); openAdminRequest(); });
+      $('#smsBack').addEventListener('click', () => { $('#smsStep2').hidden = true; $('#smsStep1').hidden = false; $('#smsPhone').focus(); });
+      $('#smsCode').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6); });
+
+      $('#smsStep1').addEventListener('submit', async e => {
+        e.preventDefault();
+        $('#smsErr1').hidden = true;
+        const phone = $('#smsPhone').value.trim();
+        if (!phone) return showErr('#smsErr1', 'Enter your registered phone number.');
+        const btn = $('#smsSendBtn');
+        setBusy(btn, true, 'Sending…');
+        try {
+          const res = await api('pin-reset/sms', { phone });
+          $('#smsSentMsg').textContent = res.message;
+          $('#smsStep1').hidden = true;
+          $('#smsStep2').hidden = false;
+          $('#smsCode').focus();
+        } catch (err) {
+          if (err.data?.code === 'sms_unavailable') { m.close(); openAdminRequest(); toast(err.message, 'warning'); return; }
+          showErr('#smsErr1', err.message);
+        } finally {
+          setBusy(btn, false);
+        }
+      });
+
+      $('#smsStep2').addEventListener('submit', async e => {
+        e.preventDefault();
+        $('#smsErr2').hidden = true;
+        const phone = $('#smsPhone').value.trim();
+        const code = $('#smsCode').value.trim();
+        if (!/^\d{6}$/.test(code)) { $('#smsCode').focus(); return showErr('#smsErr2', 'Enter the 6-digit code from the SMS.'); }
+        if (!/^\d{4}$/.test(newPin.value())) { newPin.invalid(); newPin.focus(); return showErr('#smsErr2', 'Choose a 4-digit PIN.'); }
+        if (newPin.value() !== cnfPin.value()) { cnfPin.invalid(); cnfPin.clear(); cnfPin.focus(); return showErr('#smsErr2', 'The two PINs do not match.'); }
+        const btn = $('#smsVerifyBtn');
+        setBusy(btn, true, 'Saving…');
+        try {
+          const res = await api('pin-reset/verify', { phone, code, newPin: newPin.value() });
+          if (!res.approved) {
+            m.close();
+            showAlert('info', '<p><strong>Your PIN has been changed.</strong> You can log in once an admin approves your registration.</p>');
+            return;
+          }
+          const login = await api('login', { phone, pin: newPin.value() });
+          await loginWithToken(login.token, login.member.fullName);
+          toast('Your PIN has been changed. Welcome back!', 'success');
+          location.replace(next);
+        } catch (err) {
+          setBusy(btn, false);
+          showErr('#smsErr2', err.message);
+          if (err.data?.code === 'invalid_code') { $('#smsCode').value = ''; $('#smsCode').focus(); }
+        }
+      });
+    }
+
+    document.getElementById('forgotBtn').addEventListener('click', async () => {
+      if (await smsEnabled()) openSmsReset();
+      else openAdminRequest();
     });
   </script>
 </body>
