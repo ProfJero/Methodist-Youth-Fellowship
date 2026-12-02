@@ -29,7 +29,7 @@ test('PIN validation rejects bad input', async () => {
 });
 
 test('admin portal ships an identical copy of the PIN library', () => {
-  for (const f of ['pin.js', 'encoding.js']) {
+  for (const f of ['pin.js', 'encoding.js', 'sms.js']) {
     assert.equal(
       readFileSync(new URL(`../../admin/js/${f}`, import.meta.url), 'utf8'),
       readFileSync(new URL(`../../shared/api/lib/${f}`, import.meta.url), 'utf8'),
@@ -109,4 +109,19 @@ test('ID token verification accepts valid tokens and rejects tampering', async (
 test('Firestore value encoding round-trips', () => {
   const obj = { s: 'x', n: 3, d: 1.5, b: true, z: null, a: [1, 'two'], m: { k: 'v' } };
   assert.deepEqual(fromFields(toFields(obj)), obj);
+});
+
+test('SMS page counting follows the provider billing rules', async () => {
+  const { smsPages, unknownPlaceholders, renderSms } = await import('../../shared/api/lib/sms.js');
+  assert.deepEqual(smsPages(''), { unicode: false, length: 0, pages: 0 });
+  assert.equal(smsPages('a'.repeat(160)).pages, 1);
+  assert.equal(smsPages('a'.repeat(161)).pages, 2);
+  assert.equal(smsPages('a'.repeat(306)).pages, 2);
+  assert.equal(smsPages('a'.repeat(307)).pages, 3);
+  assert.equal(smsPages('[]').length, 4, 'extension characters count double');
+  assert.equal(smsPages('GH₵ 20').unicode, true, 'cedi sign switches to Unicode');
+  assert.equal(smsPages('🙏'.repeat(70)).pages, 1);
+  assert.equal(smsPages('é'.repeat(71) + '“').pages, 2);
+  assert.deepEqual(unknownPlaceholders('Hi {first_name}, {surname|x} {branch} {balance}'), ['surname', 'balance']);
+  assert.equal(renderSms('Hi {first_name|friend} of {branch}', { branch: 'Wesley' }), 'Hi friend of Wesley');
 });

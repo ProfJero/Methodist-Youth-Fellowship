@@ -1,5 +1,5 @@
 // API integration tests against the Firestore emulator. Run with: npm run test:api
-import { test, beforeEach } from 'node:test';
+import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { handle } from '../../shared/api/router.js';
@@ -7,6 +7,7 @@ import { Firestore } from '../../shared/api/lib/firestore.js';
 import { verifyPin } from '../../shared/api/lib/pin.js';
 import { __resetCaches } from '../../shared/api/lib/google.js';
 import { serviceAccount, TEST_PROJECT, makeIdToken, fetchWithFakeJwks, decodeJwt } from '../helpers/keys.js';
+import { startFakeSms } from '../helpers/fake-sms.js';
 
 const HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
 const baseEnv = {
@@ -31,7 +32,12 @@ async function callJson(...args) {
   return { status: res.status, body: await res.json(), headers: res.headers };
 }
 
+let sms, smsEnv;
+before(async () => { sms = await startFakeSms(); smsEnv = { ...baseEnv, ...sms.env }; });
+after(() => sms?.close());
+
 beforeEach(async () => {
+  sms?.reset();
   __resetCaches();
   await fetch(`http://${HOST}/emulator/v1/projects/${TEST_PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
   await db.set('branches/b1', { name: 'Ebenezer Society' });
@@ -53,7 +59,7 @@ async function register(over) {
 test('health reports configuration without leaking secrets', async () => {
   const r = await callJson('/api/health', null, { method: 'GET' });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body, { ok: true, firebase: true, cloudinary: false });
+  assert.deepEqual(r.body, { ok: true, firebase: true, cloudinary: false, sms: false });
   assert.equal(r.headers.get('cache-control'), 'no-store');
 });
 
@@ -245,4 +251,176 @@ test('missing server configuration returns a clear 503, not a crash', async () =
   const r = await callJson('/api/login', { phone: '0244123456', pin: '4821' }, { env: { FIREBASE_PROJECT_ID: TEST_PROJECT } });
   assert.equal(r.status, 503);
   assert.match(r.body.error, /not fully configured/);
+});
+
+// ---------- SMS (ProfJero Connect) ----------
+const bearer = claims => ({ authorization: `Bearer ${makeIdToken(claims)}` });
+
+test('SMS PIN reset: code is texted, verified once, and sets a new PIN', async () => {
+  const id = await register();
+  await db.update(`members/${id}`, { approvalStatus: 'approved' });
+
+  const off = await callJson('/api/pin-reset/sms', { phone: '0244123456' });
+  assert.equal(off.status, 503, 'clear error when SMS is not configured');
+  assert.equal(off.body.code, 'sms_unavailable');
+
+  const unknown = await callJson('/api/pin-reset/sms', { phone: '0209999999' }, { env: smsEnv });
+  const r = await callJson('/api/pin-reset/sms', { phone: '+233 24 412 3456' }, { env: smsEnv });
+  assert.equal(r.status, 200);
+  assert.equal(unknown.body.message, r.body.message, 'same answer for unknown numbers');
+  assert.equal(sms.state.sent.length, 1, 'only the registered number gets an SMS');
+  const msg = sms.lastTo('0244123456');
+  assert.equal(msg.senderId, 'MYF-ASKESE');
+  const code = msg.text.match(/\b(\d{6})\b/)[1];
+
+  const stored = await db.get(`pinResetCodes/${id}`);
+  assert.ok(stored && !JSON.stringify(stored).includes(code), 'code is stored hashed');
+
+  // Immediate resend is suppressed (no SMS flooding).
+  await callJson('/api/pin-reset/sms', { phone: '0244123456' }, { env: smsEnv });
+  assert.equal(sms.state.sent.length, 1);
+
+  const wrong = await callJson('/api/pin-reset/verify', { phone: '0244123456', code: code === '000000' ? '111111' : '000000', newPin: '3197' }, { env: smsEnv });
+  assert.equal(wrong.status, 400);
+  assert.equal((await db.get(`pinResetCodes/${id}`)).attempts, 1);
+  assert.equal((await callJson('/api/pin-reset/verify', { phone: '0244123456', code, newPin: '1111' })).status, 400, 'weak PIN refused');
+
+  const ok = await callJson('/api/pin-reset/verify', { phone: '0244123456', code, newPin: '3197' });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.ok(await verifyPin('3197', (await db.get(`memberSecrets/${id}`)).pinHash));
+  assert.equal(await db.get(`pinResetCodes/${id}`), null, 'code is single-use');
+  assert.equal((await callJson('/api/pin-reset/verify', { phone: '0244123456', code, newPin: '3197' })).status, 400);
+  assert.equal((await callJson('/api/login', { phone: '0244123456', pin: '3197' })).status, 200);
+});
+
+test('SMS PIN reset: codes expire and die after 5 wrong guesses; per-phone limit', async () => {
+  const id = await register();
+  await callJson('/api/pin-reset/sms', { phone: '0244123456' }, { env: smsEnv });
+  const code = sms.lastTo('0244123456').text.match(/\b(\d{6})\b/)[1];
+  const bad = code === '999999' ? '888888' : '999999';
+  for (let i = 0; i < 5; i++) assert.equal((await call('/api/pin-reset/verify', { phone: '0244123456', code: bad, newPin: '3197' })).status, 400);
+  assert.equal((await call('/api/pin-reset/verify', { phone: '0244123456', code, newPin: '3197' })).status, 400, 'right code no longer works');
+
+  await db.set(`pinResetCodes/${id}`, { codeHash: 'x', attempts: 0, createdAt: '2020-01-01T00:00:00Z', expiresAt: '2020-01-01T00:10:00Z' });
+  assert.equal((await call('/api/pin-reset/verify', { phone: '0244123456', code: '123456', newPin: '3197' })).status, 400);
+  assert.equal(await db.get(`pinResetCodes/${id}`), null, 'expired code cleaned up');
+
+  // 3 requests per phone per hour (the first one above counted).
+  await db.commit([{ type: 'delete', path: `pinResetCodes/${id}` }]);
+  await call('/api/pin-reset/sms', { phone: '0244123456' }, { env: smsEnv });
+  await db.commit([{ type: 'delete', path: `pinResetCodes/${id}` }]);
+  await call('/api/pin-reset/sms', { phone: '0244123456' }, { env: smsEnv });
+  assert.equal((await call('/api/pin-reset/sms', { phone: '0244123456' }, { env: smsEnv })).status, 429);
+});
+
+test('SMS PIN reset: provider failure keeps the old PIN', async () => {
+  const id = await register();
+  sms.state.failNext = 402;
+  const r = await callJson('/api/pin-reset/sms', { phone: '0244123456' }, { env: smsEnv });
+  assert.equal(r.status, 402);
+  assert.equal(await db.get(`pinResetCodes/${id}`), null);
+});
+
+test('admin SMS endpoints require an admin', async () => {
+  const id = await register();
+  await db.update(`members/${id}`, { approvalStatus: 'approved' });
+  const member = { headers: bearer({ sub: `member_${id}`, role: 'member', memberId: id }) };
+  const stranger = { headers: bearer({ sub: 'random' }) };
+  for (const [path, body] of [['/api/admin/sms/estimate', { message: 'Hi' }], ['/api/admin/sms/send', { message: 'Hi', requestId: 'abcdefgh1' }], ['/api/admin/pin-reset-sms', { memberId: id }]]) {
+    assert.equal((await call(path, body, { env: smsEnv })).status, 401, path);
+    assert.equal((await call(path, body, { ...member, env: smsEnv })).status, 403, path);
+    assert.equal((await call(path, body, { ...stranger, env: smsEnv })).status, 403, path);
+  }
+  assert.equal((await call('/api/admin/sms/status', null, { method: 'GET', ...member, env: smsEnv })).status, 403);
+  assert.equal(sms.state.sent.length, 0);
+});
+
+test('admin bulk SMS: personalised, approved members only, branch-scoped, idempotent', async () => {
+  await db.set('branches/b2', { name: 'Wesley Society' });
+  const mk = (id, data) => db.set(`members/${id}`, { type: 'regular', branchId: 'b1', branchName: 'Ebenezer Society', approvalStatus: 'approved', ...data });
+  await mk('m1', { fullName: 'Ama Mensah', contact: '0244000001' });
+  await mk('m2', { fullName: 'Kofi Asare', contact: '+233244000002', type: 'distant' });
+  await mk('m3', { fullName: 'Yaw Wesley', contact: '0244000003', branchId: 'b2', branchName: 'Wesley Society' });
+  await mk('m4', { fullName: 'Pending Pat', contact: '0244000004', approvalStatus: 'pending' });
+  await mk('m5', { fullName: 'No Phone', contact: '12' });
+  await mk('m6', { fullName: 'Ama Duplicate', contact: '0244000001' });
+  await db.set('users/super', { role: 'super_admin', email: 'boss@x.com' });
+  await db.set('users/badmin', { role: 'branch_admin', email: 'b2@x.com', branchId: 'b2' });
+  const superAuth = { headers: bearer({ sub: 'super', email: 'boss@x.com' }), env: smsEnv };
+  const branchAuth = { headers: bearer({ sub: 'badmin', email: 'b2@x.com' }), env: smsEnv };
+
+  const status = await callJson('/api/admin/sms/status', null, { method: 'GET', ...superAuth });
+  assert.deepEqual([status.body.configured, status.body.senderId, status.body.availableUnits], [true, 'MYF-ASKESE', 1000]);
+  assert.ok(!JSON.stringify(status.body).includes('pk_live'), 'API key never returned');
+
+  const bad = await callJson('/api/admin/sms/estimate', { message: 'Hi {surname}' }, superAuth);
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /\{surname\}/);
+
+  const est = await callJson('/api/admin/sms/estimate', { message: 'Hi {first_name} of {branch}!', audience: { type: 'all' } }, superAuth);
+  assert.equal(est.status, 200, JSON.stringify(est.body));
+  assert.equal(est.body.recipients, 3, 'approved, valid, de-duplicated numbers only');
+  assert.equal(est.body.skipped, 1);
+  assert.equal(est.body.units, 3);
+  assert.equal(sms.state.sent.length, 0, 'estimate sends nothing');
+
+  const send = await callJson('/api/admin/sms/send', { message: 'Hi {first_name} of {branch}!', audience: { type: 'all' }, requestId: 'req-000001' }, superAuth);
+  assert.equal(send.status, 201, JSON.stringify(send.body));
+  assert.deepEqual(sms.state.sent.map(s => s.text).sort(), ['Hi Ama of Ebenezer Society!', 'Hi Kofi of Ebenezer Society!', 'Hi Yaw of Wesley Society!']);
+  assert.equal((await db.get('smsBatches/req-000001')).recipients, 3);
+
+  const again = await callJson('/api/admin/sms/send', { message: 'Hi {first_name} of {branch}!', audience: { type: 'all' }, requestId: 'req-000001' }, superAuth);
+  assert.equal(again.body.duplicate, true);
+  assert.equal(sms.state.sent.length, 3, 'double-click does not double-send');
+
+  const refreshed = await callJson('/api/admin/sms/batch', { id: 'req-000001' }, superAuth);
+  assert.equal(refreshed.body.batch.deliveredCount, 3);
+
+  // Branch admins only ever reach their own branch, whatever they ask for.
+  sms.reset();
+  await callJson('/api/admin/sms/send', { message: 'Branch news', audience: { type: 'all' }, requestId: 'req-000002' }, branchAuth);
+  await callJson('/api/admin/sms/send', { message: 'Sneaky', audience: { type: 'members', memberIds: ['m1', 'm3'] }, requestId: 'req-000003' }, branchAuth);
+  assert.deepEqual(sms.state.sent.map(s => s.to), ['0244000003', '0244000003']);
+  assert.equal((await db.get('smsBatches/req-000002')).branchId, 'b2');
+  assert.equal((await call('/api/admin/sms/batch', { id: 'req-000001' }, branchAuth)).status, 404);
+
+  // Filters, scheduling, insufficient balance.
+  sms.reset();
+  const distant = await callJson('/api/admin/sms/estimate', { message: 'x', audience: { type: 'branch', branchId: 'b1', memberType: 'distant' } }, superAuth);
+  assert.equal(distant.body.recipients, 1);
+  const sched = await callJson('/api/admin/sms/send', { message: 'Later', audience: { type: 'all' }, requestId: 'req-000004', scheduleAt: new Date(Date.now() + 3600e3).toISOString() }, superAuth);
+  assert.equal(sched.status, 201);
+  assert.equal(sched.body.batch.scheduled, true);
+  assert.equal(sms.state.sent.length, 0);
+  assert.equal((await call('/api/admin/sms/send', { message: 'Past', requestId: 'req-000005', scheduleAt: '2020-01-01T00:00:00Z' }, superAuth)).status, 400);
+  sms.state.balance = 1;
+  const poor = await callJson('/api/admin/sms/send', { message: 'Hello', audience: { type: 'all' }, requestId: 'req-000006' }, superAuth);
+  assert.equal(poor.status, 402);
+  assert.match(poor.body.error, /Top up/);
+  assert.equal(await db.get('smsBatches/req-000006'), null);
+});
+
+test('admin PIN reset by SMS: admin never sees the PIN; branch scope enforced', async () => {
+  const id = await register();
+  await db.update(`members/${id}`, { approvalStatus: 'approved' });
+  await db.set('pinResetRequests/r1', { memberId: id, status: 'pending' });
+  await db.set('users/super', { role: 'super_admin', email: 'boss@x.com' });
+  await db.set('users/other', { role: 'branch_admin', email: 'o@x.com', branchId: 'b9' });
+
+  const denied = await call('/api/admin/pin-reset-sms', { memberId: id }, { headers: bearer({ sub: 'other' }), env: smsEnv });
+  assert.equal(denied.status, 403);
+
+  sms.state.failNext = 500;
+  assert.equal((await call('/api/admin/pin-reset-sms', { memberId: id }, { headers: bearer({ sub: 'super' }), env: { ...smsEnv, MEMBER_SITE_URL: 'https://members.example' } })).status, 502);
+  assert.equal((await callJson('/api/login', { phone: '0244123456', pin: '4821' })).status, 200, 'old PIN still works if the SMS failed');
+
+  const r = await callJson('/api/admin/pin-reset-sms', { memberId: id, requestId: 'r1' }, { headers: bearer({ sub: 'super' }), env: { ...smsEnv, MEMBER_SITE_URL: 'https://members.example' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(!/\b\d{4}\b/.test(JSON.stringify({ ...r.body, phone: '' })), 'PIN is not returned to the admin');
+  const text = sms.lastTo('0244123456').text;
+  assert.match(text, /^Hello Ama, your new MYF login PIN is \d{4}\. Log in at https:\/\/members\.example\/login\.html/);
+  const pin = text.match(/PIN is (\d{4})/)[1];
+  assert.ok(await verifyPin(pin, (await db.get(`memberSecrets/${id}`)).pinHash));
+  assert.equal((await db.get('pinResetRequests/r1')).status, 'completed');
+  assert.equal((await callJson('/api/login', { phone: '0244123456', pin })).status, 200);
 });

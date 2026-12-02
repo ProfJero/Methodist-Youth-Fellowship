@@ -254,6 +254,7 @@ main { flex: 1; width: 100%; }
 @keyframes shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
 
 /* ---------- Alerts / badges ---------- */
+[hidden] { display: none !important; }
 .alert { display: flex; gap: .75rem; align-items: flex-start; padding: .9rem 1rem; border-radius: 12px; font-size: .92rem; border: 1px solid transparent; }
 .alert i { margin-top: .2rem; }
 .alert p { margin: 0; }

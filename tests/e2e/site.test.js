@@ -3,7 +3,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { startServer, newPage, resetEmulators, seed, db, fillPin, createAdmin } from './harness.js';
+import { startServer, newPage, resetEmulators, seed, db, fillPin, createAdmin, sms } from './harness.js';
 import { verifyPin } from '../../shared/api/lib/pin.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -21,8 +21,9 @@ after(async () => {
   await browser?.close();
   members?.server.close();
   admin?.server.close();
+  sms.close();
 });
-beforeEach(async () => { await resetEmulators(); await seed(); });
+beforeEach(async () => { sms.reset(); await resetEmulators(); await seed(); });
 
 async function loginAs(page, phone, pin, next = '') {
   await page.goto(`${members.url}/login.html${next}`);
@@ -131,9 +132,14 @@ test('approved member: directory, profile modal, XSS-safe rendering, chat, logou
   await page.waitForSelector('.msg.sent >> text=Hello Esi');
   await shot(page, 'chat-open', false);
 
-  const res = await fetch(`http://${process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080'}/v1/projects/methodist-youth-fellowship/databases/(default)/documents/chats/esi_kofi/messages`, { headers: { authorization: 'Bearer owner' } });
-  const body = await res.json();
-  assert.equal(body.documents?.length, 1);
+  // The UI shows the message optimistically; wait for the write to reach the database.
+  let stored = 0;
+  for (let i = 0; i < 40 && stored !== 1; i++) {
+    const res = await fetch(`http://${process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080'}/v1/projects/methodist-youth-fellowship/databases/(default)/documents/chats/esi_kofi/messages`, { headers: { authorization: 'Bearer owner' } });
+    stored = (await res.json()).documents?.length || 0;
+    if (stored !== 1) await new Promise(r => setTimeout(r, 250));
+  }
+  assert.equal(stored, 1);
 
   await page.click('#closeChat');
   await page.click('.main-nav [data-logout]');
@@ -163,7 +169,8 @@ test('member can edit profile and change PIN', async () => {
   await fillPin(page, 'new', '8642');
   await fillPin(page, 'cnf', '8642');
   await page.click('#pinSave');
-  await page.waitForSelector('text=Your PIN has been changed');
+  await page.waitForSelector(':text("Your PIN has been changed"), #pinErr:not([hidden])');
+  assert.equal(await page.$('#pinErr:not([hidden])'), null, await page.textContent('#pinErr').catch(() => ''));
   const secret = await db.get('memberSecrets/esi');
   assert.ok(await verifyPin('8642', secret.pinHash));
   await page.context().close();
@@ -215,6 +222,7 @@ test('admin: random accounts are refused; super admin resets a PIN without ever 
   // Reset Kofi's PIN from the members table; the new PIN is shown once and only its hash is stored.
   await page.click('.nav-item[data-tab="members"]');
   await page.click('.reset-pin[data-id="kofi"]');
+  await page.click('.pin-choice-btn[data-choice="screen"]');
   const newPin = (await page.textContent('.pin-number', { timeout: 10000 })).trim();
   assert.match(newPin, /^\d{4}$/);
   await shot(page, 'admin-pin-reset', false);
@@ -227,6 +235,85 @@ test('admin: random accounts are refused; super admin resets a PIN without ever 
   // ...and Kofi can log in with it on the member site.
   const memberPage = await newPage(browser);
   await loginAs(memberPage, '0201112222', newPin);
+  await memberPage.waitForURL(/directory\.html/);
+  await memberPage.context().close();
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test('member resets a forgotten PIN with an SMS code and is logged straight in', async () => {
+  const page = await newPage(browser);
+  await page.goto(`${members.url}/login.html`);
+  await page.fill('#phone', '0203334444');
+  await page.click('#forgotBtn');
+  await page.waitForSelector('#smsStep1');
+  assert.equal(await page.inputValue('#smsPhone'), '0203334444');
+  await page.click('#smsSendBtn');
+  await page.waitForSelector('#smsStep2', { state: 'visible' });
+  const code = sms.lastTo('0203334444').text.match(/\b(\d{6})\b/)[1];
+  await shot(page, 'sms-reset-code', false);
+
+  await page.fill('#smsCode', code === '000000' ? '111111' : '000000');
+  await fillPin(page, 'smsnew', '7319');
+  await fillPin(page, 'smscnf', '7319');
+  await page.click('#smsVerifyBtn');
+  await page.waitForSelector('#smsErr2 >> text=incorrect or has expired');
+
+  await page.fill('#smsCode', code);
+  await fillPin(page, 'smsnew', '7319');
+  await fillPin(page, 'smscnf', '7319');
+  await page.click('#smsVerifyBtn');
+  await page.waitForURL(/directory\.html/);
+  assert.ok(await verifyPin('7319', (await db.get('memberSecrets/esi')).pinHash));
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test('admin: bulk SMS to members, and PIN reset sent by SMS', async () => {
+  await createAdmin('boss@example.com', 'password123', { role: 'super_admin', email: 'boss@example.com', fullName: 'Boss' });
+  const page = await newPage(browser);
+  page.on('dialog', d => d.accept());
+  await page.goto(`${admin.url}/index.html`);
+  await page.fill('#loginEmail', 'boss@example.com');
+  await page.fill('#loginPassword', 'password123');
+  await page.click('#loginBtn');
+  await page.waitForSelector('#dashboardContainer', { state: 'visible' });
+
+  await page.click('.nav-item[data-tab="sms"]');
+  await page.waitForSelector('#smsBalance');
+  assert.equal((await page.textContent('#smsBalance')).trim(), '1,000');
+  await page.fill('#smsMessage', 'Hello ');
+  await page.click('.sms-chip[data-field="first_name"]');
+  await page.type('#smsMessage', ', rally is on Saturday at 4pm.');
+  await page.waitForSelector('#smsPreview >> text=rally is on Saturday');
+  await page.click('#smsEstimateBtn');
+  await page.waitForSelector('#smsEstimate >> text=4 recipients');
+  await shot(page, 'admin-sms', false);
+  await page.click('#smsSendBtn');
+  await page.waitForSelector('.sms-history-msg >> text=rally is on Saturday');
+  const texts = sms.state.sent.map(s => s.text).sort();
+  assert.equal(texts.length, 4, 'approved members only');
+  assert.ok(texts.includes('Hello Kofi, rally is on Saturday at 4pm.'));
+  assert.ok(!sms.state.sent.some(s => s.to === '0207778888'), 'pending member not texted');
+
+  // Selected members only.
+  await page.selectOption('#smsAudience', 'members');
+  await page.fill('#smsPickSearch', 'Esi');
+  await page.check('.sms-pick input[value="esi"]');
+  await page.fill('#smsMessage', 'Esi, please call the secretary.');
+  await page.click('#smsSendBtn');
+  await page.waitForSelector('.sms-history-msg >> text=please call the secretary');
+  assert.deepEqual(sms.state.sent.slice(4).map(s => s.to), ['0203334444']);
+
+  // PIN reset by SMS: the admin never sees the PIN.
+  await page.click('.nav-item[data-tab="members"]');
+  await page.click('.reset-pin[data-id="kofi"]');
+  await page.click('.pin-choice-btn[data-choice="sms"]');
+  await page.waitForSelector('text=New PIN sent to Kofi Boateng by SMS');
+  assert.equal(await page.$('.pin-number'), null);
+  const pin = sms.lastTo('0201112222').text.match(/PIN is (\d{4})/)[1];
+  const memberPage = await newPage(browser);
+  await loginAs(memberPage, '0201112222', pin);
   await memberPage.waitForURL(/directory\.html/);
   await memberPage.context().close();
   assert.deepEqual(page.errors, []);

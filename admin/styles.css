@@ -20,6 +20,8 @@
     --shadow-lg: 0 10px 25px -5px rgba(0, 0, 0, 0.1);
 }
 
+[hidden] { display: none !important; }
+
 body {
     font-family: 'Inter', sans-serif;
     background: #f6f5fb;
@@ -2359,3 +2361,45 @@ button, .btn-gold, .btn-outline, .action-btn { min-height: 36px; }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* ==================== SMS (ProfJero Connect) ==================== */
+.sms-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 1.25rem; align-items: start; }
+.sms-card { background: #fff; border-radius: 20px; box-shadow: var(--shadow); padding: 1.25rem 1.5rem; min-width: 0; }
+.sms-card h3 { font-size: 1rem; margin: 0 0 1rem; color: var(--blue); display: flex; gap: .5rem; align-items: center; }
+.sms-card textarea { width: 100%; padding: .75rem; border: 1px solid var(--border); border-radius: 12px; font: inherit; font-size: .9rem; resize: vertical; box-sizing: border-box; }
+.sms-card textarea:focus, .sms-card input[type=search]:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(36, 26, 107, .12); }
+.sms-warn { display: flex; gap: 1rem; align-items: flex-start; background: #fff8e1; color: #7a4300; margin-bottom: 1.25rem; }
+.sms-warn > i { font-size: 1.4rem; margin-top: .15rem; }
+.sms-warn p { margin: .25rem 0 0; font-size: .875rem; }
+.sms-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; margin-bottom: 1.25rem; }
+.sms-stat { background: #fff; border-radius: 18px; box-shadow: var(--shadow); padding: 1rem 1.25rem; display: flex; flex-direction: column; gap: .2rem; border-left: 4px solid var(--blue); }
+.sms-stat.low { border-left-color: var(--red); }
+.sms-stat-label { font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; color: var(--gray); }
+.sms-stat-value { font-size: 1.5rem; font-weight: 700; color: var(--blue); }
+.sms-stat-note { font-size: .75rem; color: var(--red); }
+.sms-muted { color: var(--gray); font-weight: 400; text-transform: none; letter-spacing: 0; }
+.sms-fields { font-size: .8rem; color: var(--gray); margin-bottom: .5rem; display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.sms-chip { border: 1px solid #d8d4f0; background: #f4f2fc; color: var(--blue); border-radius: 999px; padding: .2rem .6rem; font-size: .78rem; cursor: pointer; font-family: ui-monospace, monospace; }
+.sms-chip:hover { background: var(--gold); border-color: var(--gold-dark); }
+.sms-meta { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; font-size: .75rem; color: var(--gray); margin-top: .35rem; }
+.sms-preview { background: #f4f2fc; border-radius: 14px; padding: .75rem 1rem; margin-bottom: 1rem; font-size: .75rem; }
+.sms-preview p { margin: .25rem 0 0; font-size: .9rem; color: var(--dark); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sms-preview.bad p { color: var(--red); }
+.sms-estimate { background: #e8f5e9; color: #1b5e20; border-radius: 12px; padding: .75rem 1rem; font-size: .85rem; margin-bottom: 1rem; }
+.sms-estimate.bad { background: #ffebee; color: #b71c1c; }
+.sms-actions { display: flex; gap: .75rem; justify-content: flex-end; flex-wrap: wrap; }
+.sms-actions button:disabled { opacity: .5; cursor: not-allowed; }
+.sms-pick-list { max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 12px; margin-top: .5rem; }
+.sms-pick { display: grid; grid-template-columns: auto 1fr; column-gap: .6rem; padding: .5rem .75rem; border-bottom: 1px solid var(--border); cursor: pointer; text-transform: none !important; letter-spacing: 0 !important; font-weight: 500 !important; color: var(--dark) !important; font-size: .85rem !important; margin: 0 !important; }
+.sms-pick:last-child { border-bottom: 0; }
+.sms-pick input { grid-row: span 2; width: auto !important; align-self: center; }
+.sms-pick small { color: var(--gray); font-weight: 400; }
+.sms-history-msg { max-width: 280px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; }
+.pin-choice { display: grid; gap: .75rem; margin-top: 1rem; }
+.pin-choice-btn { display: flex; gap: 1rem; align-items: center; text-align: left; padding: 1rem; border-radius: 14px; border: 1px solid rgba(242, 230, 51, .35); background: rgba(255, 255, 255, .04); color: inherit; cursor: pointer; font: inherit; }
+.pin-choice-btn:hover:not(:disabled) { border-color: var(--gold); background: rgba(242, 230, 51, .1); }
+.pin-choice-btn:disabled { opacity: .45; cursor: not-allowed; }
+.pin-choice-btn > i { font-size: 1.5rem; color: var(--gold); width: 1.75rem; text-align: center; }
+.pin-choice-btn span { display: flex; flex-direction: column; gap: .2rem; }
+.pin-choice-btn small { opacity: .75; }
+@media (max-width: 1024px) { .sms-layout { grid-template-columns: 1fr; } }
