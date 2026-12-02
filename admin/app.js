@@ -1,9 +1,10 @@
 document.body.classList.add('loading');
 
 // Firebase Imports
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { getFirestore, collection, addDoc, getDocs, query, where, orderBy, deleteDoc, doc, updateDoc, getDoc, setDoc, onSnapshot, writeBatch, limit } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, sendPasswordResetEmail, createUserWithEmailAndPassword, fetchSignInMethodsForEmail } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getFirestore, collection, addDoc, getDocs, query, where, orderBy, deleteDoc, doc, updateDoc, getDoc, setDoc, onSnapshot, writeBatch, limit, deleteField, connectFirestoreEmulator } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, sendPasswordResetEmail, createUserWithEmailAndPassword, inMemoryPersistence, setPersistence, connectAuthEmulator } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { hashPin } from "./js/pin.js";
 
 // Firebase Config
 const firebaseConfig = {
@@ -12,13 +13,19 @@ const firebaseConfig = {
     projectId: "methodist-youth-fellowship",
     storageBucket: "methodist-youth-fellowship.firebasestorage.app",
     messagingSenderId: "229227093608",
-    appId: "1:229227093608:web:353cef3049184ad295a5dd",
-    measurementId: "G-356NM4HCBZ"
+    appId: "1:229227093608:web:353cef3049184ad295a5dd"
 };
 
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 const auth = getAuth(app);
+
+// Automated tests point the portal at the local Firebase emulators (never set in production).
+if (window.__MYF_EMULATORS__) {
+    const [h, p] = window.__MYF_EMULATORS__.firestore.split(':');
+    connectFirestoreEmulator(db, h, Number(p));
+    connectAuthEmulator(auth, window.__MYF_EMULATORS__.auth, { disableWarnings: true });
+}
 
 // Global State
 let currentUser = null;
@@ -40,6 +47,9 @@ let unsubscribePinResetRequests = null;
 // Custom Fields
 let customFields = [];
 
+const BOOTSTRAP_SUPER_ADMIN = 'admin@methodist.com';
+let legacyPinMigrationStarted = false;
+
 // Filters
 let searchQuery = '';
 let filterType = 'all';
@@ -55,14 +65,103 @@ let itemsPerPage = 10;
 let selectedPendingMembers = new Set();
 
 // ==================== HELPER FUNCTIONS ====================
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' };
 function escapeHtml(str) {
-    if (!str) return '';
-    return String(str).replace(/[&<>]/g, function(m) {
-        if (m === '&') return '&amp;';
-        if (m === '<') return '&lt;';
-        if (m === '>') return '&gt;';
-        return m;
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/[&<>"'`]/g, c => HTML_ESCAPES[c]);
+}
+
+// ==================== MEDIA (CLOUDINARY) ====================
+function resizeImageFile(file, max = 1600) {
+    return new Promise((resolve, reject) => {
+        if (!file.type.startsWith('image/')) { reject(new Error('Please choose an image file')); return; }
+        if (file.size > 20 * 1024 * 1024) { reject(new Error('Image is too large (max 20 MB)')); return; }
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+            const scale = Math.min(1, max / Math.max(img.width, img.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            URL.revokeObjectURL(url);
+            canvas.toBlob(b => b ? resolve(b) : reject(new Error('Could not read image')), 'image/jpeg', 0.85);
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+        img.src = url;
     });
+}
+
+/** Uploads an image to Cloudinary using a signature from /api/cloudinary/sign. Returns the https URL. */
+async function uploadToCloudinary(file, purpose = 'general', memberId = undefined) {
+    const blob = await resizeImageFile(file);
+    const idToken = await auth.currentUser.getIdToken();
+    const sigRes = await fetch('/api/cloudinary/sign', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({ purpose, memberId })
+    });
+    const sig = await sigRes.json().catch(() => ({}));
+    if (!sigRes.ok) throw new Error(sig.error || 'Media uploads are not configured on the server yet.');
+    const form = new FormData();
+    form.append('file', blob, 'upload.jpg');
+    form.append('api_key', sig.apiKey);
+    form.append('signature', sig.signature);
+    Object.entries(sig.params).forEach(([k, v]) => form.append(k, v));
+    const res = await fetch(sig.uploadUrl, { method: 'POST', body: form });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.secure_url) throw new Error(data.error?.message || 'Image upload failed');
+    return data.secure_url;
+}
+
+// ==================== PIN SECURITY ====================
+// PINs are never stored in plain text. The PBKDF2 hash lives in memberSecrets/{memberId},
+// which no browser can read (see firestore.rules). The member API verifies it at login.
+function generatePin() {
+    const weak = new Set(['1234', '4321', '0123', '9876', '1212', '2580']);
+    while (true) {
+        const n = crypto.getRandomValues(new Uint32Array(1))[0] % 10000;
+        const pin = String(n).padStart(4, '0');
+        if (!/^(\d)\1{3}$/.test(pin) && !weak.has(pin)) return pin;
+    }
+}
+
+async function setMemberPin(memberId, pin, extraMemberFields = {}) {
+    const pinHash = await hashPin(pin);
+    const now = new Date().toISOString();
+    const batch = writeBatch(db);
+    batch.set(doc(db, "memberSecrets", memberId), { pinHash, updatedAt: now, updatedBy: currentUser?.email || 'admin' });
+    batch.update(doc(db, "members", memberId), { pin: deleteField(), pinResetAt: now, pinResetBy: currentUser?.email || 'Admin', ...extraMemberFields });
+    await batch.commit();
+}
+
+/** One-time migration: move any plain-text PINs left by the old app into hashed memberSecrets. */
+async function migrateLegacyPins() {
+    if (currentUserData?.role !== 'super_admin') return;
+    const legacy = membersList.filter(m => typeof m.pin === 'string' && m.pin);
+    if (!legacy.length) return;
+    let done = 0;
+    for (const m of legacy) {
+        try {
+            const batch = writeBatch(db);
+            if (/^\d{4}$/.test(m.pin)) {
+                batch.set(doc(db, "memberSecrets", m.id), { pinHash: await hashPin(m.pin), updatedAt: new Date().toISOString(), updatedBy: 'migration' });
+            }
+            batch.update(doc(db, "members", m.id), { pin: deleteField() });
+            await batch.commit();
+            done++;
+        } catch (e) {
+            console.error('PIN migration failed for', m.id, e);
+        }
+    }
+    if (done) showToast(`Secured ${done} member PIN${done === 1 ? '' : 's'} (moved to encrypted storage).`, 'info');
+}
+
+function csvCell(value) {
+    let v = String(value ?? '');
+    // Prevent spreadsheet formula injection when the export is opened in Excel/Sheets.
+    if (/^[=+\-@\t\r]/.test(v)) v = "'" + v;
+    return `"${v.replace(/"/g, '""')}"`;
 }
 
 function showToast(message, type = 'success') {
@@ -77,7 +176,7 @@ function showToast(message, type = 'success') {
         warning: 'fa-exclamation-triangle',
         info: 'fa-info-circle'
     };
-    toast.innerHTML = `<i class="fas ${iconMap[type] || iconMap.success}"></i><span>${message}</span>`;
+    toast.innerHTML = `<i class="fas ${iconMap[type] || iconMap.success}"></i><span>${escapeHtml(message)}</span>`;
     document.body.appendChild(toast);
     setTimeout(() => toast.remove(), 3000);
 }
@@ -467,6 +566,14 @@ function openAnnouncementModal(announcement = null) {
                         <textarea id="announcementMessage" rows="5" required placeholder="Write your announcement message here...">${escapeHtml(announcement?.message || announcement?.content || '')}</textarea>
                     </div>
                     
+                    <div class="form-group">
+                        <label><i class="fas fa-image"></i> Image (optional)</label>
+                        <div id="announcementImagePreview">${announcement?.imageUrl && /^https:\/\/res\.cloudinary\.com\//.test(announcement.imageUrl) ? `<img src="${escapeHtml(announcement.imageUrl)}" alt="" style="max-width:100%;max-height:180px;border-radius:10px;margin-bottom:.5rem">` : ''}</div>
+                        <input type="file" id="announcementImage" accept="image/*">
+                        ${announcement?.imageUrl ? '<label style="display:flex;gap:.4rem;align-items:center;margin-top:.4rem;font-weight:400"><input type="checkbox" id="announcementRemoveImage"> Remove current image</label>' : ''}
+                        <small style="color:#6f6c8a">Stored on Cloudinary. Large photos are resized automatically.</small>
+                    </div>
+                    
                     <div class="checkbox-group">
                         <input type="checkbox" id="announcementUrgent" ${announcement?.urgent ? 'checked' : ''}>
                         <label><i class="fas fa-exclamation-triangle"></i> Mark as URGENT</label>
@@ -504,6 +611,13 @@ function openAnnouncementModal(announcement = null) {
         };
         
         try {
+            const imageFile = document.getElementById('announcementImage')?.files?.[0];
+            if (imageFile) {
+                submitBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Uploading image...';
+                data.imageUrl = await uploadToCloudinary(imageFile, 'announcements');
+            } else if (document.getElementById('announcementRemoveImage')?.checked) {
+                data.imageUrl = '';
+            }
             if (!id) {
                 data.createdAt = new Date().toISOString();
                 await addDoc(collection(db, "announcements"), data);
@@ -735,35 +849,17 @@ async function resetMemberPIN(memberId) {
         return;
     }
     
-    const newPin = String(Math.floor(1000 + Math.random() * 9000));
-    
     const confirmReset = confirm(
         `Reset PIN for ${member.fullName}?\n\n` +
-        `Their current PIN will be replaced with: ${newPin}\n\n` +
-        `They can use this to login and then change it in their profile.`
+        `A new random PIN will be generated and shown to you once. ` +
+        `Share it with the member privately (e.g. by phone); they can change it in their profile.`
     );
     
     if (!confirmReset) return;
+    const newPin = generatePin();
     
     try {
-        await updateDoc(doc(db, "members", memberId), {
-            pin: newPin,
-            pinResetAt: new Date().toISOString(),
-            pinResetBy: currentUser?.email
-        });
-        
-        try {
-            await addDoc(collection(db, "notifications"), {
-                title: "PIN Reset",
-                message: `Your PIN has been reset by admin. New PIN: ${newPin}`,
-                memberId: memberId,
-                type: 'pin_reset',
-                read: false,
-                createdAt: new Date().toISOString()
-            });
-        } catch (notifError) {
-            console.error("Could not create notification:", notifError);
-        }
+        await setMemberPin(memberId, newPin);
         
         showToast(`✅ PIN for ${member.fullName} has been reset`, 'success');
         showPinModal(member.fullName, newPin);
@@ -937,30 +1033,13 @@ function setupMembersListener() {
         const q = query(membersRef, orderBy("createdAt", "desc"));
         
         unsubscribeMembers = onSnapshot(q, async (snapshot) => {
-            const previousIds = new Set(membersList.map(m => m.id));
-            
-            snapshot.docChanges().forEach((change) => {
-                if (change.type === "added") {
-                    const newMember = { id: change.doc.id, ...change.doc.data() };
-                    if (!previousIds.has(change.doc.id) && currentUserData) {
-                        const createdAt = newMember.createdAt ? new Date(newMember.createdAt) : null;
-                        const tenSecondsAgo = new Date(Date.now() - 10 * 1000);
-                        if (createdAt && createdAt > tenSecondsAgo) {
-                            addDoc(collection(db, "notifications"), {
-                                title: "New Member Registration",
-                                message: `${newMember.fullName} has registered and is awaiting approval.`,
-                                memberId: newMember.id,
-                                type: 'approval_needed',
-                                read: false,
-                                createdAt: new Date().toISOString()
-                            }).catch(err => console.error("Error adding notification:", err));
-                        }
-                    }
-                }
-            });
-            
+            // (Registration notifications are created by the server API.)
             membersList = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
             updatePendingBadge();
+            if (!legacyPinMigrationStarted) {
+                legacyPinMigrationStarted = true;
+                migrateLegacyPins();
+            }
             
             if (activeTab === 'members') renderMembersPage();
             else if (activeTab === 'dashboard') renderDashboardPage();
@@ -1134,42 +1213,28 @@ async function processPinResetRequest(requestId, action) {
     }
     
     if (action === 'approve') {
-        const newPin = String(Math.floor(1000 + Math.random() * 9000));
-        
         const confirmReset = confirm(
             `Reset PIN for ${request.memberName}?\n\n` +
-            `A new PIN will be generated: ${newPin}\n\n` +
-            `The member will be notified with their new PIN.`
+            `Requested by: ${request.requestedBy || '—'} (${request.requestedPhone || '—'})\n` +
+            `Registered phone: ${request.memberPhone || '—'}\n\n` +
+            `Only continue if you have confirmed this is really the member. ` +
+            `A new PIN will be shown to you once — give it to them privately.`
         );
         
         if (!confirmReset) return;
+        const newPin = generatePin();
         
         try {
-            await updateDoc(doc(db, "members", request.memberId), {
-                pin: newPin,
-                pinResetAt: new Date().toISOString(),
-                pinResetBy: currentUser?.email || 'Admin',
-                pinResetRequestId: requestId
-            });
+            await setMemberPin(request.memberId, newPin, { pinResetRequestId: requestId });
             
             await updateDoc(doc(db, "pinResetRequests", requestId), {
                 status: 'completed',
-                newPin: newPin,
                 processedBy: currentUser?.email || 'Admin',
                 processedAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString()
             });
             
-            await addDoc(collection(db, "notifications"), {
-                title: "🔑 PIN Reset Completed",
-                message: `Your PIN has been reset by admin. New PIN: ${newPin}`,
-                memberId: request.memberId,
-                type: 'pin_reset_completed',
-                read: false,
-                createdAt: new Date().toISOString()
-            });
-            
-            showToast(`✅ PIN for ${request.memberName} has been reset to: ${newPin}`, 'success');
+            showToast(`✅ PIN for ${request.memberName} has been reset`, 'success');
             showPinModal(request.memberName, newPin);
             renderPinResetRequestsPage();
             updatePinResetBadge();
@@ -1262,7 +1327,7 @@ function showPinResetRequestDetail(requestId) {
                             </span>
                         </p>
                     </div>
-                    ${request.status === 'completed' && request.newPin ? `
+                    ${false ? `
                         <div class="form-group" style="background: rgba(46, 125, 50, 0.05); padding: 1rem; border-radius: 12px; text-align: center;">
                             <label style="color: #2e7d32;"><i class="fas fa-key"></i> New PIN</label>
                             <p style="font-size: 2rem; font-weight: 700; letter-spacing: 8px; color: #C9A03D; font-family: monospace;">${request.newPin}</p>
@@ -1494,7 +1559,7 @@ function exportToCSV() {
         m.createdAt ? new Date(m.createdAt).toLocaleDateString() : ''
     ]);
     
-    const csvContent = [headers, ...rows].map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const csvContent = [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\n');
     const blob = new Blob(["\uFEFF" + csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     const url = URL.createObjectURL(blob);
@@ -2055,12 +2120,16 @@ function openMemberModal(member = null) {
         try {
             if (!id) {
                 // New member - generate a random PIN
-                const newPin = String(Math.floor(1000 + Math.random() * 9000));
+                const newPin = generatePin();
                 data.createdAt = new Date().toISOString();
-                data.approvalStatus = 'pending';
-                data.pin = newPin;
+                data.photoUrl = data.photoUrl || '';
                 
                 const docRef = await addDoc(collection(db, "members"), data);
+                await setDoc(doc(db, "memberSecrets", docRef.id), {
+                    pinHash: await hashPin(newPin),
+                    updatedAt: new Date().toISOString(),
+                    updatedBy: currentUser?.email || 'admin'
+                });
                 
                 // Create notification for admin
                 await addDoc(collection(db, "notifications"), {
@@ -2073,7 +2142,7 @@ function openMemberModal(member = null) {
                 });
                 
                 // Show PIN to admin
-                showToast(`✅ Member added successfully! PIN: ${newPin}`, 'success');
+                showToast(`✅ Member added successfully!`, 'success');
                 showPinModal(data.fullName, newPin);
                 
             } else {
@@ -2297,16 +2366,6 @@ async function addBranchAdmin() {
         return;
     }
     
-    try {
-        const signInMethods = await fetchSignInMethodsForEmail(auth, email);
-        if (signInMethods.length > 0) {
-            showToast("A user with this email already exists. Please use a different email.", 'error');
-            return;
-        }
-    } catch (error) {
-        console.error("Error checking user:", error);
-    }
-    
     const branchOptions = branchesList.map((b, i) => `${i + 1}. ${b.name}`).join('\n');
     const branchChoice = prompt(`Select branch:\n${branchOptions}\n\nEnter branch number or name:`);
     
@@ -2323,72 +2382,35 @@ async function addBranchAdmin() {
         return; 
     }
     
-    const tempPassword = prompt("Enter temporary password (min 6 characters):");
-    if (!tempPassword || tempPassword.length < 6) {
-        showToast("Password must be at least 6 characters", 'error');
+    const tempPassword = prompt("Enter a temporary password for the new admin (min 8 characters):");
+    if (!tempPassword || tempPassword.length < 8) {
+        showToast("Password must be at least 8 characters", 'error');
         return;
     }
     
-    // Store super admin credentials BEFORE creating new user
-    const superAdminEmail = currentUser?.email;
-    const superAdminPassword = prompt("Please enter your Super Admin password to continue with admin creation:");
-    
-    if (!superAdminPassword) {
-        showToast("Super Admin password is required to create a new admin.", 'warning');
-        return;
-    }
-    
+    // Create the account on a separate, in-memory Firebase app so the Super Admin stays signed in
+    // (the old flow signed the Super Admin out and asked for their password).
+    const secondary = initializeApp(firebaseConfig, `admin-create-${Date.now()}`);
+    const secondaryAuth = getAuth(secondary);
     try {
-        // Create the user
-        const userCred = await createUserWithEmailAndPassword(auth, email, tempPassword);
-        
-        // Create the user document in Firestore
+        await setPersistence(secondaryAuth, inMemoryPersistence);
+        const userCred = await createUserWithEmailAndPassword(secondaryAuth, email, tempPassword);
         await setDoc(doc(db, "users", userCred.user.uid), {
             email: email,
+            name: email.split('@')[0],
             fullName: email.split('@')[0],
             role: "branch_admin",
             branchId: selectedBranch.id,
             branchName: selectedBranch.name,
-            createdAt: new Date().toISOString()
+            createdAt: new Date().toISOString(),
+            createdBy: currentUser?.email || ''
         });
-        
-        showToast(`✅ Branch admin created for ${selectedBranch.name}. Re-authenticating...`, 'success');
-        
-        // Sign out the new admin immediately
-        await signOut(auth);
-        
-        // Wait a moment for Firebase to process
-        await new Promise(resolve => setTimeout(resolve, 500));
-        
-        // Re-authenticate as super admin
-        try {
-            await signInWithEmailAndPassword(auth, superAdminEmail, superAdminPassword);
-            
-            // Wait for auth state to update
-            await new Promise(resolve => setTimeout(resolve, 500));
-            
-            // Reload user data
-            await loadCurrentUserData(auth.currentUser.uid);
-            
-            showToast(`✅ Branch admin created for ${selectedBranch.name}.`, 'success');
-            
-            // Reload admin list and refresh the page
-            await loadAdmins();
-            renderAdminsTab();
-            
-        } catch (loginError) {
-            console.error("Re-authentication error:", loginError);
-            showToast("Branch admin created. Please log in again as Super Admin.", 'warning');
-            
-            // Force a full page reload to login page
-            setTimeout(() => {
-                window.location.reload();
-            }, 1500);
-        }
-        
+        await signOut(secondaryAuth);
+        showToast(`✅ Branch admin created for ${selectedBranch.name}. Share the temporary password privately.`, 'success');
+        await loadAdmins();
+        renderAdminsTab();
     } catch (error) { 
         console.error("Error creating admin:", error);
-        
         if (error.code === 'auth/email-already-in-use') {
             showToast("This email is already in use. Please use a different email.", 'error');
         } else if (error.code === 'auth/weak-password') {
@@ -2396,13 +2418,8 @@ async function addBranchAdmin() {
         } else {
             showToast("Error creating admin: " + error.message, 'error');
         }
-        
-        // Try to re-authenticate if we got signed out
-        try {
-            await signInWithEmailAndPassword(auth, superAdminEmail, superAdminPassword);
-        } catch (reAuthError) {
-            console.error("Re-auth failed:", reAuthError);
-        }
+    } finally {
+        deleteApp(secondary).catch(() => {});
     }
 }
 
@@ -2604,19 +2621,31 @@ async function loadCurrentUserData(uid) {
             if (!currentUserData.name && currentUserData.fullName) {
                 currentUserData.name = currentUserData.fullName;
             }
-        } else {
-            // Create user document if it doesn't exist
+        } else if (currentUser.email === BOOTSTRAP_SUPER_ADMIN) {
+            // First-time setup for the original super admin account only.
             const userData = {
                 email: currentUser.email,
-                name: currentUser.email?.split('@')[0] || 'Admin',
-                fullName: currentUser.email?.split('@')[0] || 'Admin',
-                role: currentUser.email === 'admin@methodist.com' ? 'super_admin' : 'branch_admin',
+                name: 'Super Admin',
+                fullName: 'Super Admin',
+                role: 'super_admin',
                 branchId: null,
-                branchName: 'Main Church',
+                branchName: 'All Branches',
                 createdAt: new Date().toISOString()
             };
             await setDoc(doc(db, "users", uid), userData);
             currentUserData = userData;
+        } else {
+            // Any other Firebase account without an admin profile is NOT an admin.
+            currentUserData = null;
+            showToast("This account does not have admin access. Ask the Super Admin to add you.", 'error');
+            await signOut(auth);
+            return false;
+        }
+        if (!['super_admin', 'branch_admin'].includes(currentUserData.role)) {
+            currentUserData = null;
+            showToast("This account does not have admin access.", 'error');
+            await signOut(auth);
+            return false;
         }
         
         // Update UI with user info
@@ -2805,16 +2834,14 @@ async function initApp() {
         try {
             await signInWithEmailAndPassword(auth, email, password);
         } catch (error) {
-            if (error.code === 'auth/user-not-found' && email === 'admin@methodist.com') {
-                try {
-                    await createUserWithEmailAndPassword(auth, email, password);
-                    showToast("Admin account created! Please log in again.", 'success');
-                } catch (createError) {
-                    showToast("Login failed: " + createError.message, 'error');
-                }
-            } else {
-                showToast("Login failed: " + error.message, 'error');
-            }
+            const friendly = {
+                'auth/invalid-credential': 'Incorrect email or password.',
+                'auth/wrong-password': 'Incorrect email or password.',
+                'auth/user-not-found': 'Incorrect email or password.',
+                'auth/too-many-requests': 'Too many attempts. Please wait a few minutes and try again.',
+                'auth/network-request-failed': 'Network error. Check your connection.'
+            };
+            showToast(friendly[error.code] || ("Login failed: " + error.message), 'error');
             btn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Sign In';
             btn.disabled = false;
         }
@@ -2830,20 +2857,13 @@ async function initApp() {
 onAuthStateChanged(auth, async (user) => {
     if (user) {
         currentUser = user;
-        showDashboard();
-        
-        // Check if user data is loaded or needs to be loaded
         const success = await loadCurrentUserData(user.uid);
-        
+        document.body.classList.remove('loading');
+        document.body.classList.add('loaded');
         if (success && currentUserData) {
-            document.body.classList.remove('loading');
-            document.body.classList.add('loaded');
-        } else {
-            // If user data loading failed, try to reload
-            console.log("User data loading failed, retrying...");
-            setTimeout(() => {
-                loadCurrentUserData(user.uid);
-            }, 1000);
+            showDashboard();
+        } else if (auth.currentUser) {
+            showToast("Could not load your admin profile. Check your connection and refresh.", 'error');
         }
     } else {
         currentUser = null;

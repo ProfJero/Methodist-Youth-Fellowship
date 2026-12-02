@@ -1,888 +1,152 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>Methodist Youth Fellowship | Member Login</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="icon" type="img/png" href="myf.png">
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        :root {
-            --gold: #e0a526;
-            --gold-dark: #c18f1f;
-            --gold-light: #f5d68a;
-            --blue: #006db6;
-            --red: #c41e3a;
-            --dark: #1a1a2e;
-            --gray: #6c757d;
-            --border: #e9ecef;
-            --shadow: 0 4px 6px rgba(0,0,0,0.07);
-            --shadow-lg: 0 10px 25px -5px rgba(0,0,0,0.1);
-        }
-        body {
-            font-family: 'Inter', sans-serif;
-            background: linear-gradient(135deg, #fff9f0 0%, #fff5e6 100%);
-            min-height: 100vh;
-        }
-        .nav-bar {
-            background: white;
-            box-shadow: var(--shadow);
-            padding: 1rem 2rem;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 1rem;
-            position: sticky;
-            top: 0;
-            z-index: 100;
-        }
-        .logo { display: flex; align-items: center; gap: 0.75rem; }
-        .logo img { border-radius: 50%; }
-        .logo h1 { font-size: 1.25rem; color: var(--dark); }
-        .logo p { font-size: 0.7rem; color: var(--gray); }
-        .nav-links { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
-        .nav-link {
-            color: var(--gray);
-            text-decoration: none;
-            padding: 0.5rem 1rem;
-            border-radius: 8px;
-            transition: all 0.2s;
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
-        }
-        .nav-link:hover { background: rgba(224,165,38,0.1); color: var(--gold); }
-        .nav-link.active { background: var(--gold); color: var(--dark); }
-        .user-menu {
-            display: flex;
-            align-items: center;
-            gap: 0.75rem;
-            padding-left: 1rem;
-            border-left: 1px solid var(--border);
-        }
-        .user-name { font-size: 0.875rem; font-weight: 500; color: var(--dark); cursor: pointer; }
-        .logout-link { color: var(--red); cursor: pointer; }
-        .login-container {
-            min-height: calc(100vh - 80px);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 2rem;
-        }
-        .login-card {
-            max-width: 450px;
-            width: 100%;
-            background: white;
-            border-radius: 28px;
-            box-shadow: var(--shadow-lg);
-            overflow: hidden;
-            animation: fadeInUp 0.4s ease-out;
-        }
-        .login-header {
-            background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);
-            padding: 2rem;
-            text-align: center;
-        }
-        .login-header i { font-size: 3rem; color: var(--dark); margin-bottom: 1rem; }
-        .login-header h2 { color: var(--dark); margin-bottom: 0.25rem; }
-        .login-header p { color: rgba(26, 26, 46, 0.7); font-size: 0.875rem; }
-        .login-body { padding: 2rem; }
-        .input-group { margin-bottom: 1.5rem; }
-        .input-group label {
-            display: block;
-            font-size: 0.75rem;
-            font-weight: 600;
-            margin-bottom: 0.5rem;
-            color: var(--gray);
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-        .input-group label i { margin-right: 0.5rem; color: var(--gold); }
-        .input-group input {
-            width: 100%;
-            padding: 1rem;
-            border: 2px solid var(--border);
-            border-radius: 14px;
-            font-size: 1rem;
-            transition: all 0.2s;
-            background: #fafafa;
-        }
-        .input-group input:focus {
-            outline: none;
-            border-color: var(--gold);
-            box-shadow: 0 0 0 3px rgba(224,165,38,0.1);
-            background: white;
-        }
-        .pin-input-group { display: flex; gap: 0.75rem; justify-content: center; }
-        .pin-input {
-            width: 60px;
-            height: 65px;
-            text-align: center;
-            font-size: 1.5rem;
-            font-weight: 600;
-            border: 2px solid var(--border);
-            border-radius: 12px;
-            background: #fafafa;
-            transition: all 0.2s;
-        }
-        .pin-input:focus {
-            border-color: var(--gold);
-            outline: none;
-            box-shadow: 0 0 0 3px rgba(224,165,38,0.1);
-            background: white;
-        }
-        .btn-login {
-            width: 100%;
-            background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);
-            color: var(--dark);
-            border: none;
-            padding: 1rem;
-            border-radius: 14px;
-            font-weight: 600;
-            font-size: 1rem;
-            cursor: pointer;
-            transition: all 0.2s;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 0.5rem;
-        }
-        .btn-login:hover:not(:disabled) { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
-        .btn-login:disabled { opacity: 0.6; cursor: not-allowed; }
-        .btn-login i { font-size: 1.1rem; }
-        .forgot-pin { text-align: center; margin-top: 1.5rem; }
-        .forgot-pin a {
-            color: var(--blue);
-            text-decoration: none;
-            font-size: 0.875rem;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.5rem;
-            transition: all 0.2s;
-            cursor: pointer;
-        }
-        .forgot-pin a:hover { text-decoration: underline; color: var(--gold); }
-        .forgot-pin a i { font-size: 0.8rem; }
-        .pending-waiting {
-            background: #fff3e0;
-            border-left: 4px solid #e65100;
-            padding: 1rem;
-            border-radius: 12px;
-            margin-bottom: 1rem;
-            text-align: center;
-        }
-        .rejected-message {
-            background: #ffebee;
-            border-left: 4px solid #c62828;
-            padding: 1rem;
-            border-radius: 12px;
-            margin-bottom: 1rem;
-            text-align: center;
-        }
-        .toast {
-            position: fixed;
-            bottom: 1rem;
-            right: 1rem;
-            padding: 0.75rem 1.25rem;
-            border-radius: 12px;
-            background: white;
-            box-shadow: var(--shadow-lg);
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
-            z-index: 1100;
-            animation: slideInRight 0.3s ease;
-            max-width: 400px;
-        }
-        .toast-success { border-left: 4px solid #2e7d32; }
-        .toast-success i { color: #2e7d32; }
-        .toast-error { border-left: 4px solid var(--red); }
-        .toast-error i { color: var(--red); }
-        .toast-info { border-left: 4px solid var(--blue); }
-        .toast-info i { color: var(--blue); }
-        .toast-warning { border-left: 4px solid var(--gold); }
-        .toast-warning i { color: var(--gold); }
-
-        /* Request Reset Modal */
-        .modal-overlay {
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background: rgba(0, 0, 0, 0.6);
-            backdrop-filter: blur(8px);
-            display: none;
-            align-items: center;
-            justify-content: center;
-            z-index: 1200;
-            padding: 1rem;
-            animation: fadeIn 0.3s ease;
-        }
-        .modal-overlay.active { display: flex; }
-        .modal-container {
-            background: white;
-            border-radius: 24px;
-            max-width: 480px;
-            width: 100%;
-            overflow: hidden;
-            animation: slideUp 0.3s ease;
-            box-shadow: 0 25px 60px rgba(0,0,0,0.3);
-        }
-        .modal-header {
-            background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);
-            padding: 1.5rem 2rem;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-        }
-        .modal-header h3 {
-            color: var(--dark);
-            font-size: 1.2rem;
-            font-weight: 700;
-            display: flex;
-            align-items: center;
-            gap: 0.75rem;
-        }
-        .modal-header h3 i { font-size: 1.3rem; }
-        .modal-close {
-            background: rgba(255,255,255,0.2);
-            border: none;
-            color: var(--dark);
-            font-size: 1.5rem;
-            width: 36px;
-            height: 36px;
-            border-radius: 50%;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-        .modal-close:hover {
-            background: rgba(255,255,255,0.3);
-            transform: rotate(90deg);
-        }
-        .modal-body {
-            padding: 2rem;
-        }
-        .modal-body .info-text {
-            background: #e3f2fd;
-            padding: 1rem;
-            border-radius: 12px;
-            font-size: 0.85rem;
-            color: var(--blue);
-            display: flex;
-            align-items: flex-start;
-            gap: 0.75rem;
-            margin-bottom: 1.25rem;
-        }
-        .modal-body .info-text i {
-            font-size: 1.2rem;
-            margin-top: 2px;
-        }
-        .modal-body .form-group {
-            margin-bottom: 1.25rem;
-        }
-        .modal-body .form-group label {
-            display: block;
-            font-size: 0.85rem;
-            font-weight: 600;
-            color: var(--gray);
-            margin-bottom: 0.4rem;
-        }
-        .modal-body .form-group label i {
-            margin-right: 0.5rem;
-            color: var(--gold);
-        }
-        .modal-body .form-group input {
-            width: 100%;
-            padding: 0.8rem 1rem;
-            border: 2px solid var(--border);
-            border-radius: 12px;
-            font-size: 0.95rem;
-            transition: all 0.2s;
-            background: #fafafa;
-        }
-        .modal-body .form-group input:focus {
-            outline: none;
-            border-color: var(--gold);
-            box-shadow: 0 0 0 3px rgba(224,165,38,0.1);
-            background: white;
-        }
-        .modal-body .form-group textarea {
-            width: 100%;
-            padding: 0.8rem 1rem;
-            border: 2px solid var(--border);
-            border-radius: 12px;
-            font-size: 0.95rem;
-            transition: all 0.2s;
-            background: #fafafa;
-            resize: vertical;
-            min-height: 80px;
-            font-family: 'Inter', sans-serif;
-        }
-        .modal-body .form-group textarea:focus {
-            outline: none;
-            border-color: var(--gold);
-            box-shadow: 0 0 0 3px rgba(224,165,38,0.1);
-            background: white;
-        }
-        .modal-footer {
-            padding: 1rem 2rem 2rem;
-            display: flex;
-            gap: 0.75rem;
-            justify-content: flex-end;
-        }
-        .modal-footer .btn-primary {
-            background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);
-            color: var(--dark);
-            border: none;
-            padding: 0.7rem 1.5rem;
-            border-radius: 12px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.2s;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.5rem;
-        }
-        .modal-footer .btn-primary:hover:not(:disabled) {
-            transform: translateY(-2px);
-            box-shadow: var(--shadow-lg);
-        }
-        .modal-footer .btn-primary:disabled {
-            opacity: 0.6;
-            cursor: not-allowed;
-        }
-        .modal-footer .btn-secondary {
-            background: transparent;
-            color: var(--gray);
-            border: 2px solid var(--border);
-            padding: 0.7rem 1.5rem;
-            border-radius: 12px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.2s;
-        }
-        .modal-footer .btn-secondary:hover {
-            background: #f5f5f5;
-        }
-        .modal-body .success-message {
-            text-align: center;
-            padding: 1.5rem 0;
-        }
-        .modal-body .success-message i {
-            font-size: 4rem;
-            color: #2e7d32;
-            margin-bottom: 1rem;
-        }
-        .modal-body .success-message h4 {
-            color: var(--dark);
-            margin-bottom: 0.5rem;
-        }
-        .modal-body .success-message p {
-            color: var(--gray);
-            font-size: 0.9rem;
-        }
-
-        @keyframes fadeIn {
-            from { opacity: 0; }
-            to { opacity: 1; }
-        }
-        @keyframes slideUp {
-            from { opacity: 0; transform: translateY(30px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes fadeInUp {
-            from { opacity: 0; transform: translateY(20px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes slideInRight {
-            from { opacity: 0; transform: translateX(100px); }
-            to { opacity: 1; transform: translateX(0); }
-        }
-        @media (max-width: 640px) {
-            .nav-bar { padding: 1rem; flex-direction: column; text-align: center; }
-            .login-body { padding: 1.5rem; }
-            .pin-input { width: 50px; height: 55px; font-size: 1.25rem; }
-            .user-menu { border-left: none; padding-left: 0; margin-top: 0.5rem; }
-            .modal-container { margin: 0.5rem; max-width: 100%; }
-            .modal-header { padding: 1rem 1.25rem; }
-            .modal-body { padding: 1.25rem; }
-            .modal-footer { padding: 1rem 1.25rem; flex-direction: column; }
-            .modal-footer .btn-primary,
-            .modal-footer .btn-secondary { width: 100%; justify-content: center; }
-        }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>MYF Asamankese | Log in</title>
+  <meta name="theme-color" content="#1b1357">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.json">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="assets/app.css">
 </head>
 <body>
-    <nav class="nav-bar">
-        <div class="logo">
-            <img src="myf.png" alt="Methodist Youth Fellowship Logo" width="40px">
-            <div><h1>Methodist Youth Fellowship</h1><p>Asamankese Circuit</p></div>
-        </div>
-        <div class="nav-links" id="navLinks"></div>
-    </nav>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header id="site-header" class="site-header"><div class="inner"></div></header>
 
-    <div class="login-container">
-        <div class="login-card">
-            <div class="login-header">
-                <i class="fas fa-hands-helping"></i>
-                <h2>Welcome Back!</h2>
-                <p>Login to connect with your fellowship community</p>
-            </div>
-            <div class="login-body">
-                <div id="loginMessage"></div>
-                <form id="loginForm">
-                    <div class="input-group">
-                        <label><i class="fas fa-phone-alt"></i> Phone Number</label>
-                        <input type="tel" id="phoneNumber" placeholder="e.g., 0244123456" autocomplete="off" required>
-                    </div>
-                    <div class="input-group">
-                        <label><i class="fas fa-lock"></i> PIN (4 digits)</label>
-                        <div class="pin-input-group" id="pinGroup">
-                            <input type="password" maxlength="1" class="pin-input" id="pin1" pattern="[0-9]" inputmode="numeric" autocomplete="off">
-                            <input type="password" maxlength="1" class="pin-input" id="pin2" pattern="[0-9]" inputmode="numeric" autocomplete="off">
-                            <input type="password" maxlength="1" class="pin-input" id="pin3" pattern="[0-9]" inputmode="numeric" autocomplete="off">
-                            <input type="password" maxlength="1" class="pin-input" id="pin4" pattern="[0-9]" inputmode="numeric" autocomplete="off">
-                        </div>
-                    </div>
-                    <button type="submit" id="loginBtn" class="btn-login">
-                        <i class="fas fa-sign-in-alt"></i> Login
-                    </button>
-                </form>
-                <div class="forgot-pin">
-                    <a href="#" id="forgotPinLink">
-                        <i class="fas fa-key"></i> Forgot PIN? Request Reset from Admin
-                    </a>
-                </div>
-            </div>
+  <main id="main" class="container xnarrow" style="padding-top:2.5rem">
+    <div class="card">
+      <div class="card-body" style="padding-top:2rem">
+        <div class="center">
+          <img src="icons/icon-192.png" alt="" width="84" height="84" style="margin:0 auto 1rem;border-radius:50%;box-shadow:var(--shadow)">
+          <h1 style="font-size:1.5rem">Welcome back</h1>
+          <p class="muted small">Log in with the phone number and PIN you registered with.</p>
         </div>
+
+        <div id="loginAlert" role="alert" hidden class="mt-2"></div>
+
+        <form id="loginForm" class="mt-2" novalidate>
+          <div class="field">
+            <label for="phone">Phone number</label>
+            <input id="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="0244123456" required>
+          </div>
+          <div class="field mt-2">
+            <label id="pinLabel">4-digit PIN</label>
+            <div id="pinSlot"></div>
+          </div>
+          <button type="submit" id="loginBtn" class="btn btn-primary btn-block mt-3">
+            <i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i> Log in
+          </button>
+        </form>
+
+        <p class="center small mt-2"><button type="button" class="link-btn" id="forgotBtn">Forgot your PIN?</button></p>
+        <div class="divider">New here?</div>
+        <a href="register.html" class="btn btn-ghost btn-block"><i class="fa-solid fa-user-plus" aria-hidden="true"></i> Register as a member</a>
+      </div>
     </div>
+  </main>
 
-    <!-- PIN Reset Request Modal -->
-    <div class="modal-overlay" id="pinResetModal">
-        <div class="modal-container">
-            <div class="modal-header">
-                <h3><i class="fas fa-key"></i> Request PIN Reset</h3>
-                <button class="modal-close" id="closeModalBtn">&times;</button>
-            </div>
-            <div class="modal-body" id="modalBody">
-                <div class="info-text">
-                    <i class="fas fa-info-circle"></i>
-                    <div>
-                        <strong>How it works:</strong><br>
-                        Fill in your details below. The admin will review your request and reset your PIN. 
-                        You'll be notified when it's done.
-                    </div>
-                </div>
-                <div class="form-group">
-                    <label><i class="fas fa-user"></i> Full Name</label>
-                    <input type="text" id="resetName" placeholder="Enter your full name" required>
-                </div>
-                <div class="form-group">
-                    <label><i class="fas fa-phone-alt"></i> Phone Number</label>
-                    <input type="tel" id="resetPhone" placeholder="Enter your registered phone number" required>
-                </div>
-                <div class="form-group">
-                    <label><i class="fas fa-comment"></i> Additional Message <span style="font-weight:400;color:var(--gray);font-size:0.7rem;">(optional)</span></label>
-                    <textarea id="resetMessage" rows="3" placeholder="Any additional information for the admin..."></textarea>
-                </div>
-                <div id="resetStatus"></div>
-            </div>
-            <div class="modal-footer">
-                <button class="btn-secondary" id="cancelResetBtn">Cancel</button>
-                <button class="btn-primary" id="requestResetBtn">
-                    <i class="fas fa-paper-plane"></i> Send Request
-                </button>
-            </div>
-        </div>
-    </div>
+  <footer id="site-footer" class="site-footer"></footer>
 
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getFirestore, collection, getDocs, query, where, doc, updateDoc, getDoc, addDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-        import { getAuth, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+  <script type="module">
+    import { renderShell, esc, api, toast, setupPinGroup, pinGroupHtml, setBusy, loginWithToken, openModal } from './assets/core.js';
 
-        const firebaseConfig = {
-            apiKey: "AIzaSyBg1zkYh-9n2-xRVUqDxSBigYct6NJNbIM",
-            authDomain: "methodist-youth-fellowship.firebaseapp.com",
-            projectId: "methodist-youth-fellowship",
-            storageBucket: "methodist-youth-fellowship.firebasestorage.app",
-            messagingSenderId: "229227093608",
-            appId: "1:229227093608:web:353cef3049184ad295a5dd",
-            measurementId: "G-356NM4HCBZ"
-        };
+    const session = await renderShell('login');
+    const params = new URLSearchParams(location.search);
+    const next = /^[a-z]+\.html$/.test(params.get('next') || '') ? params.get('next') : 'directory.html';
+    if (session) location.replace(next);
 
-        const app = initializeApp(firebaseConfig);
-        const db = getFirestore(app);
-        const auth = getAuth(app);
+    document.getElementById('pinSlot').innerHTML = pinGroupHtml('pin', '4-digit PIN');
+    const pin = setupPinGroup(document.querySelector('#pinSlot .pin-group'));
 
-        function showToast(message, type = 'success') {
-            const existingToast = document.querySelector('.toast');
-            if (existingToast) existingToast.remove();
-            const toast = document.createElement('div');
-            toast.className = `toast toast-${type}`;
-            toast.innerHTML = `<i class="fas ${type === 'success' ? 'fa-check-circle' : type === 'info' ? 'fa-info-circle' : type === 'warning' ? 'fa-exclamation-triangle' : 'fa-exclamation-circle'}"></i><span>${message}</span>`;
-            document.body.appendChild(toast);
-            setTimeout(() => toast.remove(), 3000);
+    function showAlert(type, html) {
+      const box = document.getElementById('loginAlert');
+      const icon = { danger: 'fa-circle-exclamation', warning: 'fa-hourglass-half', info: 'fa-circle-info' }[type];
+      box.className = `alert alert-${type} mt-2`;
+      box.innerHTML = `<i class="fa-solid ${icon}" aria-hidden="true"></i><div>${html}</div>`;
+      box.hidden = false;
+    }
+
+    if (params.get('reason') === 'members-only') {
+      showAlert('info', '<p>The community is for approved members only. Please log in to continue.</p>');
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      const phone = document.getElementById('phone').value.trim();
+      const pinValue = pin.value();
+      if (!phone) { showAlert('danger', '<p>Enter your phone number.</p>'); document.getElementById('phone').focus(); return; }
+      if (!/^\d{4}$/.test(pinValue)) { showAlert('danger', '<p>Enter your 4-digit PIN.</p>'); pin.invalid(); pin.focus(); return; }
+
+      const btn = document.getElementById('loginBtn');
+      setBusy(btn, true, 'Logging in…');
+      try {
+        const res = await api('login', { phone, pin: pinValue });
+        await loginWithToken(res.token, res.member.fullName);
+        toast(`Welcome back, ${res.member.fullName.split(' ')[0]}!`, 'success');
+        location.replace(next);
+      } catch (err) {
+        setBusy(btn, false);
+        const code = err.data?.code;
+        if (code === 'pending') {
+          showAlert('warning', `<p><strong>Awaiting approval.</strong> ${esc(err.message)}</p>`);
+        } else if (code === 'rejected') {
+          showAlert('danger', `<p>${esc(err.message)}</p>${err.data.reason ? `<p class="small mt-1">Reason: ${esc(err.data.reason)}</p>` : ''}`);
+        } else {
+          showAlert('danger', `<p>${esc(err.message)}</p>`);
+          if (code === 'invalid_credentials') { pin.invalid(); pin.clear(); }
         }
+      }
+    });
 
-        function checkLocalLogin() {
-            const memberId = localStorage.getItem('mcg_member_id');
-            const memberName = localStorage.getItem('mcg_member_name');
-            const loggedIn = localStorage.getItem('mcg_logged_in') === 'true';
-            if (loggedIn && memberId) return { loggedIn: true, memberId, memberName };
-            return { loggedIn: false };
+    document.getElementById('forgotBtn').addEventListener('click', () => {
+      const m = openModal({
+        title: '<i class="fa-solid fa-key" aria-hidden="true"></i> Request a PIN reset',
+        body: `<form id="resetForm" class="modal-body" novalidate>
+            <p class="muted small">An admin will verify your details and set a new PIN for you. You'll be contacted on your registered number.</p>
+            <div class="field mt-2"><label for="resetName">Full name</label><input id="resetName" autocomplete="name" maxlength="100" required></div>
+            <div class="field mt-2"><label for="resetPhone">Registered phone number</label><input id="resetPhone" type="tel" inputmode="tel" maxlength="20" required value="${esc(document.getElementById('phone').value)}"></div>
+            <div class="field mt-2"><label for="resetMsg">Message <span class="muted small">(optional)</span></label><textarea id="resetMsg" maxlength="500" rows="3"></textarea></div>
+            <div id="resetError" class="alert alert-danger mt-2" role="alert" hidden></div>
+          </form>`,
+        footer: `<button type="button" class="btn btn-ghost" data-close>Cancel</button>
+                 <button type="submit" form="resetForm" class="btn btn-primary" id="resetBtn"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Send request</button>`
+      });
+      m.el.querySelector('#resetForm').addEventListener('submit', async e => {
+        e.preventDefault();
+        const name = m.el.querySelector('#resetName').value.trim();
+        const phone = m.el.querySelector('#resetPhone').value.trim();
+        const message = m.el.querySelector('#resetMsg').value.trim();
+        const errBox = m.el.querySelector('#resetError');
+        if (name.length < 2 || !phone) {
+          errBox.innerHTML = '<i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><p>Enter your full name and phone number.</p>';
+          errBox.hidden = false;
+          return;
         }
-
-        async function logout() {
-            try {
-                await auth.signOut();
-                localStorage.removeItem('mcg_logged_in');
-                localStorage.removeItem('mcg_member_id');
-                localStorage.removeItem('mcg_member_name');
-                localStorage.removeItem('mcg_member_phone');
-                showToast("Logged out successfully", 'success');
-                updateNavigation();
-                setTimeout(() => window.location.reload(), 1000);
-            } catch (error) {
-                console.error("Logout error:", error);
-                showToast("Error logging out", 'error');
-            }
+        const btn = m.el.querySelector('#resetBtn');
+        setBusy(btn, true, 'Sending…');
+        try {
+          const res = await api('pin-reset-request', { name, phone, message });
+          m.el.querySelector('.modal').innerHTML = `
+            <div class="modal-body center" style="padding:2rem 1.5rem">
+              <div style="font-size:2.5rem;color:var(--success)"><i class="fa-solid fa-circle-check" aria-hidden="true"></i></div>
+              <h2 style="font-size:1.2rem" class="mt-1">Request sent</h2>
+              <p class="muted">${esc(res.message)}</p>
+              <button class="btn btn-primary mt-1" type="button" data-close>Done</button>
+            </div>`;
+          m.el.querySelector('[data-close]').addEventListener('click', m.close);
+        } catch (err) {
+          errBox.innerHTML = `<i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><p>${esc(err.message)}</p>`;
+          errBox.hidden = false;
+          setBusy(btn, false);
         }
-
-        function updateNavigation() {
-            const navLinks = document.getElementById('navLinks');
-            const localLogin = checkLocalLogin();
-            
-            if (localLogin.loggedIn && localLogin.memberName) {
-                navLinks.innerHTML = `
-                    <a href="index.html" class="nav-link">My Profile</a>
-                    <a href="directory.html" class="nav-link">Community</a>
-                    <div class="user-menu">
-                        <span class="user-name"><i class="fas fa-user-circle"></i> ${escapeHtml(localLogin.memberName)}</span>
-                        <a href="#" class="nav-link logout-link" id="logoutBtn"><i class="fas fa-sign-out-alt"></i> Logout</a>
-                    </div>
-                `;
-                document.getElementById('logoutBtn')?.addEventListener('click', (e) => { e.preventDefault(); logout(); });
-            } else {
-                navLinks.innerHTML = `
-                    <a href="index.html" class="nav-link">Register</a>
-                    <a href="login.html" class="nav-link active">Login</a>
-                    <a href="directory.html" class="nav-link">Community</a>
-                `;
-            }
-        }
-
-        function escapeHtml(str) {
-            if (!str) return '';
-            return String(str).replace(/[&<>]/g, function(m) {
-                if (m === '&') return '&amp;';
-                if (m === '<') return '&lt;';
-                if (m === '>') return '&gt;';
-                return m;
-            });
-        }
-
-        // PIN input auto-focus
-        const pinInputs = ['pin1', 'pin2', 'pin3', 'pin4'];
-        pinInputs.forEach((id, index) => {
-            const input = document.getElementById(id);
-            if (input) {
-                input.addEventListener('input', (e) => {
-                    if (e.target.value.length === 1 && index < 3) {
-                        document.getElementById(pinInputs[index + 1]).focus();
-                    }
-                });
-                input.addEventListener('keydown', (e) => {
-                    if (e.key === 'Backspace' && !e.target.value && index > 0) {
-                        document.getElementById(pinInputs[index - 1]).focus();
-                    }
-                });
-                input.addEventListener('paste', (e) => {
-                    e.preventDefault();
-                    const paste = (e.clipboardData || window.clipboardData).getData('text');
-                    if (paste && paste.length === 4 && /^\d+$/.test(paste)) {
-                        pinInputs.forEach((pinId, i) => {
-                            document.getElementById(pinId).value = paste[i] || '';
-                        });
-                        document.getElementById('pin4').focus();
-                    }
-                });
-            }
-        });
-
-        async function findMemberByPhone(phone) {
-            try {
-                const membersRef = collection(db, "members");
-                const q = query(membersRef, where("contact", "==", phone));
-                const snapshot = await getDocs(q);
-                if (!snapshot.empty) return { id: snapshot.docs[0].id, ...snapshot.docs[0].data() };
-                return null;
-            } catch (error) {
-                console.error("Error finding member:", error);
-                return null;
-            }
-        }
-
-        // ==================== LOGIN FORM ====================
-        document.getElementById('loginForm').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const loginBtn = document.getElementById('loginBtn');
-            const phone = document.getElementById('phoneNumber').value.trim();
-            const pin = `${document.getElementById('pin1').value}${document.getElementById('pin2').value}${document.getElementById('pin3').value}${document.getElementById('pin4').value}`;
-            
-            if (!phone) { showToast("Please enter your phone number", 'error'); return; }
-            if (pin.length !== 4) { showToast("Please enter your 4-digit PIN", 'error'); return; }
-            
-            loginBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Logging in...';
-            loginBtn.disabled = true;
-            
-            try {
-                const member = await findMemberByPhone(phone);
-                
-                if (!member) {
-                    showToast("No account found with this phone number. Please register first.", 'error');
-                    loginBtn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Login';
-                    loginBtn.disabled = false;
-                    return;
-                }
-                
-                // CHECK APPROVAL STATUS
-                if (member.approvalStatus === 'pending') {
-                    showToast("Your registration is pending admin approval. Please wait for approval before logging in.", 'warning');
-                    loginBtn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Login';
-                    loginBtn.disabled = false;
-                    return;
-                }
-                
-                if (member.approvalStatus === 'rejected') {
-                    const rejectMsg = member.rejectionReason ? ` Reason: ${member.rejectionReason}` : '';
-                    showToast(`Your registration was not approved.${rejectMsg} Please contact the church administration.`, 'error');
-                    loginBtn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Login';
-                    loginBtn.disabled = false;
-                    return;
-                }
-                
-                // Only approved members can proceed
-                if (!member.pin) {
-                    const setNewPin = confirm(`Welcome ${member.fullName}! You haven't set a PIN yet. Would you like to set one now for faster login?`);
-                    if (setNewPin) {
-                        const newPin = prompt("Enter a 4-digit PIN (numbers only):");
-                        if (newPin && newPin.length === 4 && /^\d+$/.test(newPin)) {
-                            await updateDoc(doc(db, "members", member.id), { pin: newPin });
-                            showToast("PIN set successfully! Please login again.", 'success');
-                            loginBtn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Login';
-                            loginBtn.disabled = false;
-                            pinInputs.forEach(id => { document.getElementById(id).value = ''; });
-                            document.getElementById('pin1').focus();
-                            return;
-                        } else {
-                            showToast("Invalid PIN format. Please use 4 digits.", 'error');
-                            loginBtn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Login';
-                            loginBtn.disabled = false;
-                            return;
-                        }
-                    } else {
-                        showToast("Login successful! Please set a PIN in your profile for future logins.", 'warning');
-                    }
-                } else if (member.pin !== pin) {
-                    showToast("Incorrect PIN. Please try again.", 'error');
-                    loginBtn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Login';
-                    loginBtn.disabled = false;
-                    return;
-                }
-                
-                localStorage.setItem('mcg_logged_in', 'true');
-                localStorage.setItem('mcg_member_id', member.id);
-                localStorage.setItem('mcg_member_name', member.fullName);
-                localStorage.setItem('mcg_member_phone', member.contact);
-                
-                showToast(`Welcome back, ${member.fullName}!`, 'success');
-                setTimeout(() => { window.location.href = 'directory.html'; }, 1000);
-                
-            } catch (error) {
-                console.error("Login error:", error);
-                showToast("Login failed. Please try again.", 'error');
-            } finally {
-                if (document.getElementById('loginBtn').innerHTML !== '<i class="fas fa-sign-in-alt"></i> Login') {
-                    loginBtn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Login';
-                    loginBtn.disabled = false;
-                }
-            }
-        });
-
-        // ==================== PIN RESET REQUEST MODAL ====================
-        const modal = document.getElementById('pinResetModal');
-        const resetBtn = document.getElementById('requestResetBtn');
-        const closeModalBtn = document.getElementById('closeModalBtn');
-        const cancelBtn = document.getElementById('cancelResetBtn');
-        const resetPhoneInput = document.getElementById('resetPhone');
-        const resetNameInput = document.getElementById('resetName');
-        const resetMessageInput = document.getElementById('resetMessage');
-        const resetStatusDiv = document.getElementById('resetStatus');
-
-        document.getElementById('forgotPinLink').addEventListener('click', (e) => {
-            e.preventDefault();
-            modal.classList.add('active');
-            resetPhoneInput.value = '';
-            resetNameInput.value = '';
-            resetMessageInput.value = '';
-            resetStatusDiv.innerHTML = '';
-            resetBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Send Request';
-            resetBtn.disabled = false;
-            setTimeout(() => resetNameInput.focus(), 100);
-        });
-
-        function closeModal() {
-            modal.classList.remove('active');
-        }
-
-        closeModalBtn.addEventListener('click', closeModal);
-        cancelBtn.addEventListener('click', closeModal);
-        modal.addEventListener('click', (e) => {
-            if (e.target === modal) closeModal();
-        });
-
-        resetBtn.addEventListener('click', async () => {
-            const name = resetNameInput.value.trim();
-            const phone = resetPhoneInput.value.trim();
-            const message = resetMessageInput.value.trim();
-            
-            // Validate
-            if (!name) {
-                resetStatusDiv.innerHTML = '<p style="color: var(--red); font-size: 0.875rem;"><i class="fas fa-exclamation-circle"></i> Please enter your full name.</p>';
-                return;
-            }
-            
-            if (!phone) {
-                resetStatusDiv.innerHTML = '<p style="color: var(--red); font-size: 0.875rem;"><i class="fas fa-exclamation-circle"></i> Please enter your phone number.</p>';
-                return;
-            }
-
-            resetBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Sending...';
-            resetBtn.disabled = true;
-            resetStatusDiv.innerHTML = '';
-
-            try {
-                // Verify the member exists
-                const member = await findMemberByPhone(phone);
-
-                if (!member) {
-                    resetStatusDiv.innerHTML = '<p style="color: var(--red); font-size: 0.875rem;"><i class="fas fa-exclamation-circle"></i> No account found with this phone number. Please register first.</p>';
-                    resetBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Send Request';
-                    resetBtn.disabled = false;
-                    return;
-                }
-
-                if (member.approvalStatus === 'pending') {
-                    resetStatusDiv.innerHTML = '<p style="color: #e65100; font-size: 0.875rem;"><i class="fas fa-hourglass-half"></i> Your account is pending approval. Please wait for admin approval first.</p>';
-                    resetBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Send Request';
-                    resetBtn.disabled = false;
-                    return;
-                }
-
-                if (member.approvalStatus === 'rejected') {
-                    resetStatusDiv.innerHTML = '<p style="color: var(--red); font-size: 0.875rem;"><i class="fas fa-times-circle"></i> Your registration was not approved. Please contact the church administration.</p>';
-                    resetBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Send Request';
-                    resetBtn.disabled = false;
-                    return;
-                }
-
-                // Check if member already has a pending request
-                const existingRequestsRef = collection(db, "pinResetRequests");
-                const existingQuery = query(
-                    existingRequestsRef, 
-                    where("memberId", "==", member.id),
-                    where("status", "==", "pending")
-                );
-                const existingSnapshot = await getDocs(existingQuery);
-                
-                if (!existingSnapshot.empty) {
-                    resetStatusDiv.innerHTML = '<p style="color: #e65100; font-size: 0.875rem;"><i class="fas fa-clock"></i> You already have a pending PIN reset request. Please wait for the admin to process it.</p>';
-                    resetBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Send Request';
-                    resetBtn.disabled = false;
-                    return;
-                }
-
-                // Create PIN reset request in Firestore
-                await addDoc(collection(db, "pinResetRequests"), {
-                    memberId: member.id,
-                    memberName: member.fullName,
-                    memberPhone: member.contact,
-                    requestedBy: name,
-                    requestedPhone: phone,
-                    additionalMessage: message || '',
-                    status: 'pending',
-                    createdAt: new Date().toISOString(),
-                    updatedAt: new Date().toISOString()
-                });
-
-                // Also create a notification for the admin
-                await addDoc(collection(db, "notifications"), {
-                    title: "🔑 PIN Reset Request",
-                    message: `${member.fullName} (${member.contact}) has requested a PIN reset. Please review and reset their PIN.`,
-                    memberId: member.id,
-                    type: 'pin_reset_request',
-                    read: false,
-                    createdAt: new Date().toISOString()
-                });
-
-                // Show success message
-                document.getElementById('modalBody').innerHTML = `
-                    <div class="success-message">
-                        <i class="fas fa-check-circle"></i>
-                        <h4>Request Sent Successfully!</h4>
-                        <p>Your PIN reset request has been sent to the admin.</p>
-                        <div style="background: #f5f5f5; padding: 1rem; border-radius: 12px; margin: 1rem 0; text-align: left;">
-                            <p style="font-size: 0.8rem; color: var(--gray); margin-bottom: 0.25rem;"><i class="fas fa-user"></i> Name: <strong>${escapeHtml(name)}</strong></p>
-                            <p style="font-size: 0.8rem; color: var(--gray); margin-bottom: 0.25rem;"><i class="fas fa-phone"></i> Phone: <strong>${escapeHtml(phone)}</strong></p>
-                            ${message ? `<p style="font-size: 0.8rem; color: var(--gray);"><i class="fas fa-comment"></i> Message: ${escapeHtml(message)}</p>` : ''}
-                        </div>
-                        <p style="font-size: 0.8rem; color: var(--gray);">
-                            <i class="fas fa-info-circle"></i> The admin will review your request and reset your PIN. 
-                            You'll be notified when it's done.
-                        </p>
-                        <button class="btn-primary" id="closeSuccessBtn" style="margin-top: 1rem; width: 100%; justify-content: center;">
-                            <i class="fas fa-check"></i> Got It
-                        </button>
-                    </div>
-                `;
-                document.getElementById('closeSuccessBtn').addEventListener('click', closeModal);
-
-            } catch (error) {
-                console.error("PIN reset request error:", error);
-                resetStatusDiv.innerHTML = '<p style="color: var(--red); font-size: 0.875rem;"><i class="fas fa-exclamation-circle"></i> An error occurred. Please try again later.</p>';
-                resetBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Send Request';
-                resetBtn.disabled = false;
-            }
-        });
-
-        // Enter key support
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' && modal.classList.contains('active')) {
-                const activeElement = document.activeElement;
-                if (activeElement === resetNameInput || 
-                    activeElement === resetPhoneInput || 
-                    activeElement === resetMessageInput) {
-                    resetBtn.click();
-                }
-            }
-        });
-
-        // Escape key support
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && modal.classList.contains('active')) {
-                closeModal();
-            }
-        });
-
-        updateNavigation();
-    </script>
+      });
+    });
+  </script>
 </body>
 </html>
