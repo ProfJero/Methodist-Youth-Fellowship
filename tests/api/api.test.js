@@ -2,7 +2,7 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { handle, __resetSenderCache } from '../../shared/api/router.js';
+import { handle, __resetSenderCache, __resetPricingCache, runBackgroundJobs, syncSchedule } from '../../shared/api/router.js';
 import { Firestore } from '../../shared/api/lib/firestore.js';
 import { verifyPin } from '../../shared/api/lib/pin.js';
 import { __resetCaches } from '../../shared/api/lib/google.js';
@@ -39,6 +39,7 @@ after(() => sms?.close());
 beforeEach(async () => {
   sms?.reset();
   __resetSenderCache();
+  __resetPricingCache();
   __resetCaches();
   await fetch(`http://${HOST}/emulator/v1/projects/${TEST_PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
   await db.set('branches/b1', { name: 'Ebenezer Society' });
@@ -648,4 +649,156 @@ test('admin accounts: created by the Super Admin with a random password sent by 
   assert.equal((await call('/api/admin/admins/remove', { uid: r.body.uid }, superAuth)).status, 200);
   assert.equal(await db.get(`users/${r.body.uid}`), null);
   assert.equal(await signIn('yaw@example.com', newPassword), 400);
+});
+
+// ---------- other numbers, buying units, scheduled & repeating messages ----------
+test('bulk SMS to other (non-member) numbers, alone or with members; bad numbers refused', async () => {
+  await db.set('members/m1', { fullName: 'Ama Mensah', contact: '0244000001', branchId: 'b1', branchName: 'Ebenezer Society', approvalStatus: 'approved', type: 'regular' });
+  const { superAuth, branchAuth } = await superAdminSetup();
+  const only = await callJson('/api/admin/sms/send', {
+    message: 'Hello {first_name}!', requestId: 'req-num-1',
+    audience: { type: 'numbers', numbers: [{ phone: '+233 20 111 2222', name: 'Kwame Nkansah' }, { phone: '0201112222' }, '0551234567'] }
+  }, superAuth);
+  assert.equal(only.status, 201, JSON.stringify(only.body));
+  assert.deepEqual(sms.state.sent.map(x => [x.to, x.text]), [['0201112222', 'Hello Kwame!'], ['0551234567', 'Hello Friend!']], 'normalised, de-duplicated, personalised');
+  assert.equal((await db.get('smsBatches/req-num-1')).audience, '2 other numbers');
+
+  sms.reset();
+  const mixed = await callJson('/api/admin/sms/send', { message: 'News', requestId: 'req-num-2', audience: { type: 'all', numbers: ['0244000001', '0209999999'] } }, branchAuth);
+  assert.equal(mixed.status, 201, JSON.stringify(mixed.body));
+  assert.deepEqual(sms.state.sent.map(x => x.to).sort(), ['0209999999', '0244000001'], 'a member typed again is not texted twice');
+  assert.match((await db.get('smsBatches/req-num-2')).audience, /\+ 1 other number$/);
+
+  for (const numbers of [['12345'], ['not a number'], []]) {
+    const r = await callJson('/api/admin/sms/estimate', { message: 'x', audience: { type: 'numbers', numbers } }, superAuth);
+    assert.equal(r.status, 400, JSON.stringify(numbers));
+  }
+  const tooMany = await call('/api/admin/sms/estimate', { message: 'x', audience: { type: 'numbers', numbers: Array.from({ length: 1001 }, (_, i) => `024${String(i).padStart(7, '0')}`) } }, superAuth);
+  assert.equal(tooMany.status, 400);
+});
+
+test('buy SMS: packages and custom amounts, checkout link, status re-check, scoped history', async () => {
+  const { superAuth, branchAuth } = await superAdminSetup({ ...smsEnv, ADMIN_SITE_URL: 'https://admin.example' });
+  assert.equal((await call('/api/admin/sms/pricing', null, { method: 'GET', env: smsEnv })).status, 401);
+  const pricing = await callJson('/api/admin/sms/pricing', null, { method: 'GET', ...superAuth });
+  assert.equal(pricing.status, 200);
+  assert.deepEqual(pricing.body.packages.map(p => p.name), ['Starter', 'Basic'], 'inactive packages hidden, ordered');
+  assert.equal(pricing.body.minUnits, 50);
+
+  const buy = await callJson('/api/admin/sms/buy', { packageId: 'pkgStarter', requestId: 'buy-000001', method: 'mobile_money' }, superAuth);
+  assert.equal(buy.status, 201, JSON.stringify(buy.body));
+  assert.match(buy.body.checkoutUrl, /^https:\/\/checkout\.example\.test\//);
+  assert.deepEqual(sms.state.paymentRequests[0], { packageId: 'pkgStarter', email: 'boss@x.com', method: 'mobile_money', callbackUrl: 'https://admin.example/?tab=sms&payment=return' });
+  const ref = buy.body.payment.reference;
+  assert.equal((await db.get(`smsPayments/${ref}`)).status, 'pending');
+
+  const again = await callJson('/api/admin/sms/buy', { packageId: 'pkgStarter', requestId: 'buy-000001' }, superAuth);
+  assert.equal(again.body.payment.reference, ref, 'double-click starts one payment');
+  assert.equal(sms.state.payments.size, 1);
+
+  for (const [body, re] of [[{ packageId: 'pkgOld' }, /no longer available/], [{ units: 10 }, /between 50/], [{ units: 60.5 }, /whole number/], [{ units: 100, email: 'bad' }, /email/]]) {
+    const r = await callJson('/api/admin/sms/buy', { ...body, requestId: `buy-bad-${Math.random().toString(36).slice(2, 10)}` }, superAuth);
+    assert.equal(r.status, 400, JSON.stringify(body));
+    assert.match(r.body.error, re);
+  }
+  const custom = await callJson('/api/admin/sms/buy', { units: 250, email: 'treasurer@example.com', requestId: 'buy-000002' }, branchAuth);
+  assert.equal(custom.status, 201);
+  assert.equal(custom.body.payment.amountGhs, 15);
+
+  sms.pay(ref);
+  const st = await callJson('/api/admin/sms/payment', { reference: ref }, superAuth);
+  assert.equal(st.body.payment.status, 'success');
+  assert.equal(st.body.payment.checkoutUrl, null);
+  assert.equal((await call('/api/admin/sms/payment', { reference: ref }, branchAuth)).status, 404, 'branch admins only see their own');
+
+  const all = await callJson('/api/admin/sms/payments', null, { method: 'GET', ...superAuth });
+  assert.equal(all.body.payments.length, 2);
+  const mine = await callJson('/api/admin/sms/payments', null, { method: 'GET', ...branchAuth });
+  assert.deepEqual(mine.body.payments.map(p => p.units), [250]);
+  assert.ok(!JSON.stringify(all.body).includes('pk_live'));
+});
+
+test('scheduled repeating SMS: books upcoming sends, edits re-book, pause/resume, delete cancels', async () => {
+  await db.set('members/m1', { fullName: 'Ama Mensah', contact: '0244000001', branchId: 'b1', branchName: 'Ebenezer Society', approvalStatus: 'approved', type: 'regular' });
+  await db.set('branches/b2', { name: 'Wesley Society' });
+  await db.set('members/m2', { fullName: 'Yaw Wesley', contact: '0244000003', branchId: 'b2', branchName: 'Wesley Society', approvalStatus: 'approved', type: 'regular' });
+  const { superAuth, branchAuth } = await superAdminSetup();
+  const day = 86400000;
+  const start = new Date(Date.now() + 2 * day);
+  start.setUTCSeconds(0, 0);
+
+  const bad = await callJson('/api/admin/sms/schedules/save', { name: 'X', message: 'Hi', repeat: 'none', startAt: '2020-01-01T08:00:00Z' }, superAuth);
+  assert.equal(bad.status, 400);
+  assert.equal((await callJson('/api/admin/sms/schedules/save', { name: 'X', message: 'Hi', repeat: 'hourly', startAt: start.toISOString() }, superAuth)).status, 400);
+
+  const weekly = await callJson('/api/admin/sms/schedules/save', {
+    name: 'Youth Week reminder', message: 'Hi {first_name}, Youth Week continues!', repeat: 'weekly', startAt: start.toISOString(),
+    senderId: 'MYF-YOUTH', audience: { type: 'all', numbers: ['0209999999'] }
+  }, superAuth);
+  assert.equal(weekly.status, 201, JSON.stringify(weekly.body));
+  const s = weekly.body.schedule;
+  assert.equal(s.bookings.length, 5, 'next 5 weeks booked with the provider');
+  assert.equal(s.nextAt, start.toISOString());
+  assert.equal(sms.state.sent.length, 0, 'nothing sent now');
+  assert.equal(sms.state.campaigns.size, 5);
+  const first = [...sms.state.campaigns.values()][0];
+  assert.deepEqual([first.nextRunAt, first.senderId, first.recipients.sort()], [start.toISOString(), 'MYF-YOUTH', ['0209999999', '0244000001', '0244000003']]);
+  assert.ok(!('scope' in s) && !('regen' in s));
+  assert.equal((await db.get(`smsBatches/sch-${s.id}-v1-${start.getTime()}`)).status, 'scheduled', 'shows in history');
+
+  // Syncing again books nothing new (no duplicates).
+  await syncSchedule({ env: smsEnv, db, fetchImpl }, await db.get(`smsSchedules/${s.id}`));
+  assert.equal(sms.state.campaigns.size, 5);
+
+  // A yearly greeting books only the next occurrence, however far away.
+  const xmas = await callJson('/api/admin/sms/schedules/save', { name: 'Christmas', message: 'Merry Christmas {first_name}!', repeat: 'yearly', startAt: new Date(Date.now() + 200 * day).toISOString() }, superAuth);
+  assert.equal(xmas.body.schedule.bookings.length, 1);
+
+  // Edit: old bookings are cancelled and new ones made.
+  const edited = await callJson('/api/admin/sms/schedules/save', { id: s.id, name: 'Youth Week reminder', message: 'Updated', repeat: 'daily', startAt: start.toISOString(), endAt: new Date(start.getTime() + 2 * day).toISOString() }, superAuth);
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  assert.equal(edited.body.schedule.bookings.length, 3, 'daily until the end date');
+  assert.equal([...sms.state.campaigns.values()].filter(c => c.status === 'cancelled').length, 5);
+  assert.equal((await db.get(`smsBatches/sch-${s.id}-v1-${start.getTime()}`)).status, 'cancelled');
+
+  // Pause cancels bookings; resume books again.
+  const paused = await callJson('/api/admin/sms/schedules/toggle', { id: s.id, active: false }, superAuth);
+  assert.equal(paused.body.schedule.bookings.length, 0);
+  assert.equal([...sms.state.campaigns.values()].filter(c => c.status === 'scheduled').length, 1, 'only Christmas left');
+  const resumed = await callJson('/api/admin/sms/schedules/toggle', { id: s.id, active: true }, superAuth);
+  assert.equal(resumed.body.schedule.bookings.length, 3);
+
+  // Branch admins: only their own branch's schedules and members.
+  const own = await callJson('/api/admin/sms/schedules/save', { name: 'Branch', message: 'Hi', repeat: 'monthly', startAt: start.toISOString(), audience: { type: 'all' } }, branchAuth);
+  assert.equal(own.status, 201);
+  const ownCamp = [...sms.state.campaigns.values()].find(c => c.message === 'Hi');
+  assert.deepEqual(ownCamp.recipients, ['0244000001']);
+  const list = await callJson('/api/admin/sms/schedules', null, { method: 'GET', ...branchAuth });
+  assert.deepEqual(list.body.schedules.map(x => x.name), ['Branch']);
+  assert.equal((await call('/api/admin/sms/schedules/delete', { id: s.id }, branchAuth)).status, 404);
+  assert.equal((await callJson('/api/admin/sms/schedules', null, { method: 'GET', ...superAuth })).body.schedules.length, 3);
+
+  // Time passes: sent bookings are counted and the next ones are booked.
+  const later = Date.now() + start.getTime() - Date.now() + 1.5 * day;
+  const synced = await syncSchedule({ env: smsEnv, db, fetchImpl }, await db.get(`smsSchedules/${s.id}`), later);
+  assert.equal(synced.sentCount, 2);
+  assert.equal(synced.bookings.length, 1);
+
+  const del = await callJson('/api/admin/sms/schedules/delete', { id: s.id }, superAuth);
+  assert.equal(del.status, 200);
+  assert.equal(await db.get(`smsSchedules/${s.id}`), null);
+});
+
+test('background job: older content gets a publish time, active schedules are topped up', async () => {
+  await db.set('announcements/old', { title: 'Old', createdAt: '2026-01-02T10:00:00.000Z' });
+  await db.set('announcements/draft', { title: 'Draft', createdAt: '2026-01-02T10:00:00.000Z', published: false });
+  await db.set('announcements/new', { title: 'New', publishAt: new Date('2026-03-01T00:00:00Z') });
+  await db.set('devotionals/d1', { verse: 'v', date: '2026-02-03T00:00:00.000Z' });
+  await runBackgroundJobs(smsEnv, fetchImpl);
+  assert.equal(Date.parse((await db.get('announcements/old')).publishAt), Date.parse('2026-01-02T10:00:00Z'));
+  assert.equal((await db.get('announcements/draft')).publishAt, null);
+  assert.equal(Date.parse((await db.get('announcements/new')).publishAt), Date.parse('2026-03-01T00:00:00Z'), 'untouched');
+  const d = await db.get('devotionals/d1');
+  assert.equal(d.day, '2026-02-03');
+  assert.ok((await db.get('smsSettings/jobs')).contentMigratedV1);
 });

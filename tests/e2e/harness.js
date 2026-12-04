@@ -137,8 +137,8 @@ export async function seed() {
   await db.set('branches/b1', { name: 'Ebenezer Society' });
   await db.set('branches/b2', { name: 'Wesley Society' });
   await db.set('settings/customFields', { fields: [{ key: 'home_district', label: 'Home District', type: 'text' }] });
-  await db.set('announcements/a1', { title: 'Youth Rally on Saturday', message: 'All members are invited to the circuit youth rally.', urgent: true, author: 'Circuit Youth Secretary', createdAt: now });
-  await db.set('devotionals/d1', { verse: 'I can do all things through Christ.', verseRef: 'Philippians 4:13', message: 'Strength comes from Him.', prayer: 'Lord, strengthen us. Amen.', date: now, published: true });
+  await db.set('announcements/a1', { title: 'Youth Rally on Saturday', message: 'All members are invited to the circuit youth rally.', urgent: true, author: 'Circuit Youth Secretary', createdAt: now, publishAt: new Date(Date.now() - 3600000) });
+  await db.set('devotionals/d1', { verse: 'I can do all things through Christ.', verseRef: 'Philippians 4:13', message: 'Strength comes from Him.', prayer: 'Lord, strengthen us. Amen.', date: now, published: true, publishAt: new Date(Date.now() - 3600000) });
   const member = async (id, data, pin) => {
     await db.set(`members/${id}`, { type: 'regular', branchId: 'b1', branchName: 'Ebenezer Society', createdAt: now, approvedAt: now, photoUrl: '', ...data });
     if (pin) await db.set(`memberSecrets/${id}`, { pinHash: await hashPin(pin) });

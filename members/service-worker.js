@@ -2,13 +2,13 @@
 // HTML: network-first (always fresh when online, cached copy offline).
 // Same-origin static assets: stale-while-revalidate.
 // API calls, Firebase and other cross-origin requests are never cached.
-const VERSION = 'myf-v3';
+const VERSION = 'myf-v4';
 const STATIC_CACHE = `${VERSION}-static`;
 const PAGES_CACHE = `${VERSION}-pages`;
 
 const PRECACHE = [
   '/', '/index.html', '/login.html', '/register.html', '/directory.html', '/profile.html', '/offline.html',
-  '/assets/app.css', '/assets/core.js', '/myf.png', '/favicon.png', '/icons/icon-192.png', '/icons/icon-512.png'
+  '/assets/app.css', '/assets/core.js', '/assets/richtext.js', '/myf.png', '/favicon.png', '/icons/icon-192.png', '/icons/icon-512.png'
 ];
 
 self.addEventListener('install', event => {

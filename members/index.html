@@ -85,9 +85,10 @@
 
   <script type="module">
     import { db, renderShell, esc, formatDate, toDate, safeImageUrl } from './assets/core.js';
-    import { collection, getDocs, query, orderBy, limit } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+    import { collection, getDocs, query, orderBy, limit, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+    import { sanitizeRichText } from './assets/richtext.js';
 
-    // Public-domain (World English Bible) verses, one per day.
+    // Public-domain (World English Bible) verses, shown on days the admins have not set a word.
     const VERSES = [
       ['Let no one despise your youth; but be an example to those who believe, in word, in your way of life, in love, in spirit, in faith, and in purity.', '1 Timothy 4:12'],
       ['Trust in the LORD with all your heart, and don’t lean on your own understanding.', 'Proverbs 3:5'],
@@ -111,41 +112,96 @@
       prayer: 'Lord, fill our hearts with your peace. Help us to be instruments of your love in our fellowship. Amen.'
     };
 
-    function renderQuote() {
-      const day = Math.floor(Date.now() / 86400000);
+    // ---- offline copy of the last content seen (shown when there is no connection) ----
+    const CACHE_KEY = 'myfPublicContent';
+    function readCache() { try { return JSON.parse(localStorage.getItem(CACHE_KEY)) || {}; } catch { return {}; } }
+    function writeCache(part) { try { localStorage.setItem(CACHE_KEY, JSON.stringify({ ...readCache(), ...part, savedAt: Date.now() })); } catch { /* storage full or blocked */ } }
+    const plain = v => JSON.parse(JSON.stringify(v, (k, x) => (x && typeof x.toDate === 'function' ? x.toDate().toISOString() : x)));
+
+    // Scheduled items stay hidden until their publish time (enforced by the database rules), so
+    // queries ask for items published up to a moment ago. If this device's clock runs fast, the
+    // server's clock (from any response's Date header) is used instead.
+    let clockOffset = 0;
+    async function liveQuery(col, n) {
+      const run = () => getDocs(query(collection(db, col), where('publishAt', '<=', new Date(Date.now() + clockOffset - 120000)), orderBy('publishAt', 'desc'), limit(n)));
+      try {
+        return await run();
+      } catch (e) {
+        if (e.code !== 'permission-denied' || clockOffset) throw e;
+        const res = await fetch('/api/health', { cache: 'no-store' });
+        const server = Date.parse(res.headers.get('date'));
+        if (!Number.isFinite(server)) throw e;
+        clockOffset = server - Date.now();
+        return run();
+      }
+    }
+    const todayKey = () => new Date(Date.now() + clockOffset).toISOString().slice(0, 10); // Ghana time = UTC
+
+    function renderQuote(word) {
+      if (word && word.text) {
+        document.getElementById('quoteText').textContent = `“${word.text.replace(/^[“"]|[”"]$/g, '')}”`;
+        document.getElementById('quoteRef').textContent = word.ref ? `— ${word.ref}` : '';
+        return;
+      }
+      const day = Math.floor((Date.now() + clockOffset) / 86400000);
       const [text, ref] = VERSES[day % VERSES.length];
       document.getElementById('quoteText').textContent = `“${text}”`;
       document.getElementById('quoteRef').textContent = `— ${ref} (WEB)`;
     }
 
+    async function loadWord() {
+      let word = null;
+      try {
+        const snap = await liveQuery('dailyWords', 1);
+        const d = snap.docs[0];
+        word = d && d.id === todayKey() ? d.data() : null;
+        writeCache({ word: word ? { ...plain(word), day: d.id } : null });
+      } catch (e) {
+        const cached = readCache().word;
+        word = cached && cached.day === todayKey() ? cached : null;
+      }
+      renderQuote(word);
+    }
+
+    function announcementHtml(a) {
+      const img = safeImageUrl(a.imageUrl);
+      const body = a.messageHtml ? `<div class="rich">${sanitizeRichText(a.messageHtml)}</div>` : `<p>${esc(a.message || a.content || '')}</p>`;
+      const when = a.publishAt || a.createdAt;
+      return `<article class="announcement">
+        <h3>${esc(a.title || 'Announcement')} ${a.urgent ? '<span class="badge badge-urgent"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Urgent</span>' : ''}</h3>
+        ${img ? `<img src="${esc(img.replace('/image/upload/', '/image/upload/c_limit,w_900,q_auto,f_auto/'))}" alt="" loading="lazy">` : ''}
+        ${body}
+        <div class="meta">
+          ${when ? `<span><i class="fa-regular fa-calendar" aria-hidden="true"></i>${esc(formatDate(when))}</span>` : ''}
+          ${a.author ? `<span><i class="fa-regular fa-user" aria-hidden="true"></i>${esc(a.author)}</span>` : ''}
+        </div>
+      </article>`;
+    }
+
     async function loadAnnouncements() {
       const box = document.getElementById('announcements');
+      let items;
+      let offline = false;
       try {
-        const snap = await getDocs(query(collection(db, 'announcements'), orderBy('createdAt', 'desc'), limit(15)));
-        const items = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(a => a.published !== false);
-        const count = document.getElementById('annCount');
-        count.textContent = `${items.length} recent`;
-        count.hidden = !items.length;
-        if (!items.length) {
-          box.innerHTML = '<div class="empty"><i class="fa-solid fa-bullhorn" aria-hidden="true"></i>No announcements yet. Check back soon!</div>';
-        } else {
-          items.sort((a, b) => (b.urgent === true) - (a.urgent === true) || (toDate(b.createdAt) - toDate(a.createdAt)));
-          box.innerHTML = items.map(a => {
-            const img = safeImageUrl(a.imageUrl);
-            return `<article class="announcement">
-              <h3>${esc(a.title || 'Announcement')} ${a.urgent ? '<span class="badge badge-urgent"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Urgent</span>' : ''}</h3>
-              ${img ? `<img src="${esc(img.replace('/image/upload/', '/image/upload/c_limit,w_900,q_auto,f_auto/'))}" alt="" loading="lazy">` : ''}
-              <p>${esc(a.message || a.content || '')}</p>
-              <div class="meta">
-                ${a.createdAt ? `<span><i class="fa-regular fa-calendar" aria-hidden="true"></i>${esc(formatDate(a.createdAt))}</span>` : ''}
-                ${a.author ? `<span><i class="fa-regular fa-user" aria-hidden="true"></i>${esc(a.author)}</span>` : ''}
-              </div>
-            </article>`;
-          }).join('');
-        }
+        const snap = await liveQuery('announcements', 15);
+        items = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        writeCache({ announcements: items.map(plain) });
       } catch (e) {
         console.error(e);
+        items = readCache().announcements;
+        offline = true;
+      }
+      const count = document.getElementById('annCount');
+      if (!items) {
         box.innerHTML = '<div class="empty"><i class="fa-solid fa-wifi" aria-hidden="true"></i>Could not load announcements. Check your connection and refresh.</div>';
+      } else if (!items.length) {
+        count.hidden = true;
+        box.innerHTML = '<div class="empty"><i class="fa-solid fa-bullhorn" aria-hidden="true"></i>No announcements yet. Check back soon!</div>';
+      } else {
+        count.textContent = `${items.length} recent`;
+        count.hidden = false;
+        items.sort((a, b) => (b.urgent === true) - (a.urgent === true) || (toDate(b.publishAt || b.createdAt) - toDate(a.publishAt || a.createdAt)));
+        box.innerHTML = (offline ? '<p class="offline-note small muted"><i class="fa-solid fa-wifi" aria-hidden="true"></i> You are offline — showing the announcements saved on this device.</p>' : '') + items.map(announcementHtml).join('');
       }
       box.removeAttribute('aria-busy');
     }
@@ -154,13 +210,15 @@
       const box = document.getElementById('devotion');
       let d = null;
       try {
-        const snap = await getDocs(query(collection(db, 'devotionals'), orderBy('date', 'desc'), limit(10)));
-        const now = new Date();
-        now.setHours(23, 59, 59, 999);
-        d = snap.docs.map(x => x.data()).find(x => x.published !== false && (!toDate(x.date) || toDate(x.date) <= now)) || null;
-      } catch (e) { console.error(e); }
+        const snap = await liveQuery('devotionals', 1);
+        d = snap.docs[0] ? snap.docs[0].data() : null;
+        writeCache({ devotion: d ? plain(d) : null });
+      } catch (e) {
+        console.error(e);
+        d = readCache().devotion || null;
+      }
       if (!d) d = { ...FALLBACK_DEVOTION, date: new Date() };
-      document.getElementById('devDate').textContent = formatDate(d.date || new Date(), { weekday: 'long', day: 'numeric', month: 'short' });
+      document.getElementById('devDate').textContent = formatDate(d.date || d.publishAt || new Date(), { weekday: 'long', day: 'numeric', month: 'short' });
       box.innerHTML = `
         ${d.title ? `<h3 style="color:#fff;font-size:1.05rem">${esc(d.title)}</h3>` : ''}
         ${d.verse ? `<p class="verse">“${esc(d.verse)}”<span class="verse-ref">${esc(d.verseRef || '')}</span></p>` : ''}
@@ -179,9 +237,10 @@
         document.getElementById('joinCard').remove();
       }
     });
-    renderQuote();
+    renderQuote(null);
     loadAnnouncements();
     loadDevotion();
+    loadWord();
   </script>
 </body>
 </html>

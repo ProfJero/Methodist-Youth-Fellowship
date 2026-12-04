@@ -67,14 +67,35 @@ service cloud.firestore {
     }
 
     // ---------------- public content ----------------
+    // Announcements, devotionals and the "word for today" can be scheduled: visitors only see an
+    // item once its publishAt time has passed. Drafts have publishAt == null. Public queries must
+    // filter on publishAt <= (a time slightly in the past).
+    function isLive() {
+      return resource.data.publishAt <= request.time;
+    }
+
+    function validPublishAt() {
+      return !('publishAt' in request.resource.data)
+        || request.resource.data.publishAt == null
+        || request.resource.data.publishAt is timestamp;
+    }
+
     match /announcements/{id} {
-      allow read: if true;
-      allow write: if isAdmin();
+      allow read: if isLive() || isAdmin();
+      allow write: if isAdmin() && (request.method == 'delete' || validPublishAt());
     }
 
     match /devotionals/{id} {
-      allow read: if true;
-      allow write: if isAdmin();
+      allow read: if isLive() || isAdmin();
+      allow write: if isAdmin() && (request.method == 'delete' || validPublishAt());
+    }
+
+    match /dailyWords/{day} {
+      allow read: if isLive() || isAdmin();
+      allow write: if isAdmin() && (request.method == 'delete' || (
+        day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.text is string && request.resource.data.text.size() <= 1000
+        && validPublishAt()));
     }
 
     match /branches/{id} {
@@ -147,6 +168,13 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /smsSettings/{id} {
+      allow read, write: if false;
+    }
+    // SMS top-ups and scheduled messages: managed through the server API only.
+    match /smsPayments/{id} {
+      allow read, write: if false;
+    }
+    match /smsSchedules/{id} {
       allow read, write: if false;
     }
 
