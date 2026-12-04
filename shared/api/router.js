@@ -14,6 +14,12 @@
 //   POST /api/admin/sms/send         -> (admin) send or schedule a bulk message to members
 //   POST /api/admin/sms/batch        -> (admin) refresh delivery counts for a sent message
 //   POST /api/admin/pin-reset-sms    -> (admin) set a new random PIN and text it to the member
+//   POST /api/admin/member-approved  -> (admin) text "you're approved" to newly approved members
+//   GET  /api/admin/sms/settings     -> (admin) automatic SMS templates + default Sender ID
+//   POST /api/admin/sms/settings     -> (super admin) save templates + default Sender ID
+//   POST /api/admin/admins/create    -> (super admin) create an admin; random password sent by SMS
+//   POST /api/admin/admins/reset-password -> (super admin) new random password sent by SMS
+//   POST /api/admin/admins/remove    -> (super admin) remove an admin and disable their login
 //
 // Required secrets / variables (Cloudflare Pages > Settings > Variables and Secrets)
 //   FIREBASE_SERVICE_ACCOUNT  (secret)  full JSON of a Firebase service account key
@@ -23,18 +29,21 @@
 //   CLOUDINARY_API_SECRET     (secret)
 //   CLOUDINARY_FOLDER         (var)     defaults to "myf"
 //   PROFJERO_SMS_API_KEY      (secret)  ProfJero Connect secret key (pk_live_…)
-//   PROFJERO_SMS_SENDER_ID    (var)     approved Sender ID, max 11 characters
+//   PROFJERO_SMS_SENDER_ID    (var)     optional fallback Sender ID (admins choose from the approved list)
 //   PROFJERO_SMS_BASE_URL     (var)     optional, defaults to the production API
-//   MEMBER_SITE_URL           (var)     optional, link included in PIN SMS (e.g. https://askese-myf-register.pages.dev)
+//   MEMBER_SITE_URL           (var)     member site, linked in member texts (e.g. https://askese-myf-register.pages.dev)
+//   ADMIN_SITE_URL            (var)     admin portal, linked in admin texts (defaults to the site making the request)
 
 import { Firestore } from './lib/firestore.js';
 import { createCustomToken, verifyIdToken, ConfigError, AuthError } from './lib/google.js';
 import { hashPin, verifyPin, isValidPin } from './lib/pin.js';
 import { sha256Hex, sha1Hex, randomId, safeEqual } from './lib/encoding.js';
 import {
-  smsConfigured, sendSms, estimateSms, getSmsBalance, getSmsBatch, SmsError, smsPages,
-  unknownPlaceholders, renderSms, MAX_SMS_LENGTH, MAX_SMS_RECIPIENTS, SMS_FIELDS
+  smsConfigured, sendSms, estimateSms, getSmsBalance, getSmsBatch, getApprovedSenderIds, SmsError, smsPages,
+  unknownPlaceholders, renderSms, MAX_SMS_LENGTH, MAX_SMS_RECIPIENTS, SMS_FIELDS,
+  SMS_TEMPLATES, validateTemplate, renderTemplate
 } from './lib/sms.js';
+import { createAuthUser, setAuthPassword, setAuthDisabled, generatePassword, AuthAdminError } from './lib/auth-admin.js';
 import {
   normalizePhone, isValidPhone, phoneVariants, isValidEmail, cleanText, MEMBER_TYPES, isSafeCustomKey
 } from './lib/validate.js';
@@ -178,7 +187,7 @@ async function handleHealth({ env }) {
   });
 }
 
-async function handleRegister({ request, env, db }) {
+async function handleRegister({ request, env, db, fetchImpl }) {
   const body = await readJson(request);
   await rateLimit(db, 'register-ip', clientIp(request), 10, 60 * 60 * 1000);
 
@@ -261,7 +270,17 @@ async function handleRegister({ request, env, db }) {
       }
     }
   ]);
-  return json({ ok: true, memberId: id, status: 'pending' }, 201);
+  // Welcome text (best effort: registration never fails because of SMS). A daily cap stops fake
+  // sign-ups from draining the SMS wallet.
+  let smsAllowed = true;
+  try { await rateLimit(db, 'register-sms-day', 'all', 300, 24 * 60 * 60 * 1000); } catch { smsAllowed = false; }
+  const sms = !smsAllowed ? {} : await trySendTemplated({ env, db, fetchImpl }, {
+    key: 'memberRegistered', to: contact, branchId,
+    label: `${fullName} (${maskPhone(contact)})`,
+    fields: { first_name: firstName(fullName) || 'member', name: fullName, branch: cleanText(branch.name, 100) || 'MYF' },
+    idempotencyKey: `myf-registered-${id}`
+  });
+  return json({ ok: true, memberId: id, status: 'pending', smsSent: Boolean(sms.sent) }, 201);
 }
 
 async function handleLogin({ request, env, db }) {
@@ -456,7 +475,10 @@ async function handleCloudinarySign({ request, env, db, fetchImpl }) {
 const RESET_CODE_TTL_MS = 10 * 60 * 1000;
 const RESET_CODE_MAX_ATTEMPTS = 5;
 const RESET_CODE_RESEND_MS = 60 * 1000;
+export const SELF_RESET_LIMIT = 3;
 const WEAK_PINS = new Set(['1234', '4321', '0123', '9876', '1212', '2580']);
+const SMS_SETTINGS_PATH = 'smsSettings/main';
+const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 function randomDigits(n) {
   const bytes = crypto.getRandomValues(new Uint32Array(n));
@@ -474,6 +496,28 @@ function firstName(fullName) {
   return cleanText(fullName, 100).split(/\s+/)[0] || '';
 }
 
+function maskPhone(phone) {
+  const p = String(phone || '');
+  return p.length >= 7 ? `${p.slice(0, 3)}****${p.slice(-3)}` : p;
+}
+
+function siteUrl(value) {
+  const v = String(value || '').trim().replace(/\/+$/, '');
+  return /^https:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._~\/-]*)?$/.test(v) ? v : '';
+}
+
+/** Where members log in. Falls back to the current site when the request came from the member site. */
+function memberLoginUrl(env, request, fromMemberSite) {
+  const configured = siteUrl(env.MEMBER_SITE_URL);
+  if (configured) return `${configured}/login.html`;
+  if (fromMemberSite && request) return `${new URL(request.url).origin}/login.html`;
+  return 'the MYF members website';
+}
+
+function adminLoginUrl(env, request) {
+  return siteUrl(env.ADMIN_SITE_URL) || (request ? new URL(request.url).origin : 'the MYF admin portal');
+}
+
 function smsHttpError(e) {
   if (e instanceof SmsError) {
     if (e.code === 'not_configured') return new HttpError(503, 'SMS is not set up yet. Ask the administrator to add the ProfJero SMS key.', { code: 'sms_unavailable' });
@@ -481,8 +525,10 @@ function smsHttpError(e) {
     const status = e.status === 402 ? 402 : e.status === 429 ? 429 : e.status === 400 ? 400 : 502;
     const message = e.status === 402
       ? 'Not enough SMS units. Top up the ProfJero wallet and try again.'
-      : e.status === 400 ? `SMS rejected: ${e.message}` : 'The SMS could not be sent right now. Please try again later.';
-    return new HttpError(status, message, { code: 'sms_failed' });
+      : e.status === 400 ? `SMS rejected: ${e.message}`
+        : e.status === 403 ? 'The SMS service refused this Sender ID or key. Check your ProfJero account.'
+          : 'The SMS could not be sent right now. Please try again later.';
+    return new HttpError(status === 502 && e.status === 403 ? 403 : status, message, { code: 'sms_failed' });
   }
   return e;
 }
@@ -495,10 +541,113 @@ async function requireAdmin(request, env, db, fetchImpl) {
   return { user, admin };
 }
 
+async function requireSuperAdmin(request, env, db, fetchImpl) {
+  const ctx = await requireAdmin(request, env, db, fetchImpl);
+  if (ctx.admin.role !== 'super_admin') throw new HttpError(403, 'Only the Super Admin can do this');
+  return ctx;
+}
+
 function canManageMember(admin, member) {
   return admin.role === 'super_admin' || (member && member.branchId === admin.branchId);
 }
 
+// ----- settings: templates + default Sender ID (server-only collection) -----
+async function getSmsSettings(db) {
+  const stored = (await db.get(SMS_SETTINGS_PATH)) || {};
+  const templates = {};
+  for (const [key, def] of Object.entries(SMS_TEMPLATES)) {
+    const t = stored.templates?.[key] || {};
+    const text = typeof t.text === 'string' && !validateTemplate(key, t.text) ? t.text : def.text;
+    templates[key] = { text, enabled: def.optional ? t.enabled !== false : true };
+  }
+  return { templates, defaultSenderId: typeof stored.defaultSenderId === 'string' ? stored.defaultSenderId : '' };
+}
+
+// ----- Sender IDs -----
+let senderCache = { key: null, exp: 0, list: [] };
+
+async function approvedSenders(env, fetchImpl) {
+  const now = Date.now();
+  if (senderCache.key === env.PROFJERO_SMS_API_KEY && senderCache.exp > now) return senderCache.list;
+  try {
+    const list = await getApprovedSenderIds(env, fetchImpl);
+    senderCache = { key: env.PROFJERO_SMS_API_KEY, exp: now + 5 * 60 * 1000, list };
+    return list;
+  } catch (e) {
+    console.error('[api] could not list Sender IDs:', e.status, e.message);
+    // Fall back to the configured Sender ID so a temporary outage does not stop PIN codes.
+    return env.PROFJERO_SMS_SENDER_ID ? [env.PROFJERO_SMS_SENDER_ID] : [];
+  }
+}
+
+export function __resetSenderCache() {
+  senderCache = { key: null, exp: 0, list: [] };
+}
+
+/** Validates a requested Sender ID, or picks the default one. */
+async function chooseSender(env, settings, requested, fetchImpl) {
+  const list = await approvedSenders(env, fetchImpl);
+  if (requested) {
+    if (!list.includes(requested)) throw new HttpError(400, `"${cleanText(requested, 20)}" is not an approved Sender ID on your ProfJero account`);
+    return requested;
+  }
+  for (const id of [settings?.defaultSenderId, env.PROFJERO_SMS_SENDER_ID]) if (id && list.includes(id)) return id;
+  if (list.length) return list[0];
+  throw new HttpError(503, 'No approved Sender ID found on the ProfJero account. Request one in the ProfJero dashboard.', { code: 'sms_unavailable' });
+}
+
+// ----- history -----
+async function logSms(db, record) {
+  const now = new Date().toISOString();
+  const id = record.id || `auto-${randomId(16)}`;
+  try {
+    await db.set(`smsBatches/${id}`, {
+      kind: 'bulk', recipients: 1, skipped: 0, scheduled: false, scheduleAt: null, campaignId: null,
+      unitsCharged: 0, deliveredCount: 0, failedCount: 0, branchId: null, ...record, createdAt: now, updatedAt: now
+    });
+  } catch (e) {
+    console.error('[api] could not save SMS history:', e.message);
+  }
+  return id;
+}
+
+/**
+ * Sends one automatic, templated SMS and records it in the history with secrets masked.
+ * Returns { skipped } when the template is switched off.
+ */
+async function sendTemplated({ env, db, fetchImpl, settings }, { key, to, fields, label, branchId = null, sentBy = 'System', idempotencyKey }) {
+  settings = settings || await getSmsSettings(db);
+  const tpl = settings.templates[key];
+  if (!tpl?.enabled) return { skipped: true };
+  const { text, masked } = renderTemplate(key, tpl.text, fields);
+  const senderId = await chooseSender(env, settings, '', fetchImpl);
+  const result = await sendSms(env, { senderId, message: text, recipients: [to], idempotencyKey: idempotencyKey || `myf-${key}-${randomId(16)}` }, fetchImpl);
+  await logSms(db, {
+    kind: key,
+    message: masked,
+    audience: label || maskPhone(to),
+    senderId,
+    providerBatchId: result?.batch?.id || null,
+    status: result?.batch?.status || 'submitted',
+    unitsReserved: result?.batch?.totalUnitsReserved ?? 1,
+    branchId,
+    sentBy
+  });
+  return { sent: true, batchId: result?.batch?.id || null };
+}
+
+/** Best-effort SMS: never fails the surrounding action. */
+async function trySendTemplated(ctx, opts) {
+  if (!smsConfigured(ctx.env)) return { skipped: true };
+  try {
+    return await sendTemplated(ctx, opts);
+  } catch (e) {
+    console.error(`[api] ${opts.key} SMS failed:`, e.status || '', e.message);
+    return { failed: true };
+  }
+}
+
+// ----- members: self-service PIN reset -----
 async function handlePinResetSms({ request, env, db, fetchImpl }) {
   const body = await readJson(request);
   const phone = normalizePhone(cleanText(body.phone, 30));
@@ -508,10 +657,48 @@ async function handlePinResetSms({ request, env, db, fetchImpl }) {
   await rateLimit(db, 'sms-reset-phone', phone, 3, 60 * 60 * 1000);
 
   // Same answer whether or not the number is registered, so members cannot be discovered.
-  const generic = json({ ok: true, message: 'If this number is registered, we have sent a 6-digit code to it by SMS. It expires in 10 minutes.' });
+  const generic = json({
+    ok: true,
+    message: 'If this number is registered, we have sent it a text. Enter the 6-digit code below (it expires in 10 minutes). If you have already reset your PIN yourself 3 times, the text explains how an admin will help instead.'
+  });
   const candidates = await findMembersByPhone(db, phone);
   const member = candidates.find(m => m.approvalStatus !== 'rejected');
-  if (!member || !isValidPhone(normalizePhone(member.contact || ''))) return generic;
+  const to = normalizePhone(member?.contact || '');
+  if (!member || !isValidPhone(to)) return generic;
+  const ctx = { env, db, fetchImpl, settings: await getSmsSettings(db) };
+  const label = `${cleanText(member.fullName, 100)} (${maskPhone(to)})`;
+
+  const usage = await db.get(`pinResetUsage/${member.id}`);
+  if ((usage?.count || 0) >= SELF_RESET_LIMIT) {
+    // Self-service allowance used up: hand over to an admin (once), and tell the member by SMS.
+    const pending = await db.query('pinResetRequests', [['memberId', '==', member.id], ['status', '==', 'pending']], 1);
+    if (!pending.length) {
+      const now = new Date().toISOString();
+      await db.commit([
+        {
+          type: 'set',
+          path: `pinResetRequests/${randomId()}`,
+          data: {
+            memberId: member.id, memberName: member.fullName || '', memberPhone: member.contact || '',
+            requestedBy: member.fullName || '', requestedPhone: phone, requestedVia: 'self-service-limit',
+            additionalMessage: `Requested a PIN reset after using all ${SELF_RESET_LIMIT} self-service resets.`,
+            status: 'pending', createdAt: now, updatedAt: now
+          }
+        },
+        {
+          type: 'set',
+          path: `notifications/${randomId()}`,
+          data: {
+            title: 'PIN Reset Request',
+            message: `${member.fullName} (${member.contact}) has used all ${SELF_RESET_LIMIT} self-service PIN resets and needs an admin to reset it.`,
+            memberId: member.id, type: 'pin_reset_request', read: false, createdAt: now
+          }
+        }
+      ]);
+      await trySendTemplated(ctx, { key: 'resetLimit', to, fields: { first_name: firstName(member.fullName) || 'member', limit: String(SELF_RESET_LIMIT) }, label, branchId: member.branchId || null });
+    }
+    return generic;
+  }
 
   const existing = await db.get(`pinResetCodes/${member.id}`);
   if (existing && Date.now() - Date.parse(existing.createdAt || 0) < RESET_CODE_RESEND_MS) return generic;
@@ -519,17 +706,17 @@ async function handlePinResetSms({ request, env, db, fetchImpl }) {
   const code = randomDigits(6);
   const now = new Date();
   try {
-    await sendSms(env, {
-      message: `Your MYF PIN reset code is ${code}. It expires in 10 minutes. If you did not ask for this, ignore this message.`,
-      recipients: [normalizePhone(member.contact)],
+    await sendTemplated(ctx, {
+      key: 'resetCode', to, label, branchId: member.branchId || null,
+      fields: { first_name: firstName(member.fullName) || 'member', code },
       idempotencyKey: `myf-otp-${member.id}-${randomId(12)}`
-    }, fetchImpl);
+    });
   } catch (e) {
     throw smsHttpError(e);
   }
   await db.set(`pinResetCodes/${member.id}`, {
     codeHash: await sha256Hex(`${member.id}:${code}`),
-    phone: normalizePhone(member.contact),
+    phone: to,
     attempts: 0,
     createdAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + RESET_CODE_TTL_MS).toISOString()
@@ -563,11 +750,18 @@ async function handlePinResetVerify({ request, db }) {
         : { type: 'update', path: `pinResetCodes/${member.id}`, data: { attempts }, mustExist: true }]);
       throw invalid;
     }
+    const usage = await db.get(`pinResetUsage/${member.id}`);
+    const used = usage?.count || 0;
+    if (used >= SELF_RESET_LIMIT) {
+      await db.commit([{ type: 'delete', path: `pinResetCodes/${member.id}` }]);
+      throw new HttpError(403, `You have used all ${SELF_RESET_LIMIT} self-service PIN resets. Please ask an admin to reset your PIN.`, { code: 'reset_limit' });
+    }
     const now = new Date().toISOString();
     const writes = [
       { type: 'delete', path: `pinResetCodes/${member.id}` },
+      { type: 'set', path: `pinResetUsage/${member.id}`, data: { count: used + 1, lastAt: now } },
       { type: 'set', path: `memberSecrets/${member.id}`, data: { pinHash: await hashPin(newPin), updatedAt: now, updatedBy: 'sms-reset' } },
-      { type: 'update', path: `members/${member.id}`, data: { updatedAt: now, pinResetAt: now, pinResetBy: 'SMS code' }, deleteFields: ['pin'], mustExist: true }
+      { type: 'update', path: `members/${member.id}`, data: { updatedAt: now, pinResetAt: now, pinResetBy: 'Member (SMS code)' }, deleteFields: ['pin'], mustExist: true }
     ];
     const open = await db.query('pinResetRequests', [['memberId', '==', member.id], ['status', '==', 'pending']], 10);
     for (const r of open) {
@@ -575,40 +769,41 @@ async function handlePinResetVerify({ request, db }) {
     }
     await db.commit(writes);
     await clearThrottle(db, await throttleKey('login-phone', phone));
-    return json({ ok: true, approved: member.approvalStatus === 'approved' });
+    return json({ ok: true, approved: member.approvalStatus === 'approved', resetsLeft: SELF_RESET_LIMIT - used - 1 });
   }
   throw invalid;
 }
 
+// ----- admins: member PIN by SMS, approval SMS -----
 async function handleAdminPinResetSms({ request, env, db, fetchImpl }) {
   const { admin, user } = await requireAdmin(request, env, db, fetchImpl);
   const body = await readJson(request);
-  const memberId = typeof body.memberId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(body.memberId) ? body.memberId : '';
-  const requestId = typeof body.requestId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(body.requestId) ? body.requestId : '';
+  const memberId = typeof body.memberId === 'string' && ID_RE.test(body.memberId) ? body.memberId : '';
+  const requestId = typeof body.requestId === 'string' && ID_RE.test(body.requestId) ? body.requestId : '';
   if (!memberId) throw new HttpError(400, 'Missing member');
   const member = await db.get(`members/${memberId}`);
   if (!member) throw new HttpError(404, 'Member not found');
   if (!canManageMember(admin, member)) throw new HttpError(403, 'This member is not in your branch');
   const phone = normalizePhone(member.contact || '');
   if (!isValidPhone(phone)) throw new HttpError(400, 'This member has no valid phone number on record');
+  if (!smsConfigured(env)) throw new HttpError(503, 'SMS is not set up yet.', { code: 'sms_unavailable' });
   await rateLimit(db, 'admin-pin-sms', user.uid, 60, 60 * 60 * 1000);
 
   const pin = generatePin();
-  const link = env.MEMBER_SITE_URL ? ` at ${String(env.MEMBER_SITE_URL).replace(/\/+$/, '')}/login.html` : '';
-  const greeting = firstName(member.fullName) ? `Hello ${firstName(member.fullName)}, your` : 'Your';
+  const by = cleanText(admin.email || user.email || 'Admin', 254);
   let result;
   try {
     // Text first: if the SMS fails, the member's existing PIN keeps working.
-    result = await sendSms(env, {
-      message: `${greeting} new MYF login PIN is ${pin}. Log in${link} and change it under My Profile. Never share your PIN.`,
-      recipients: [phone],
+    result = await sendTemplated({ env, db, fetchImpl }, {
+      key: 'newPin', to: phone, branchId: member.branchId || null, sentBy: by,
+      label: `${cleanText(member.fullName, 100)} (${maskPhone(phone)})`,
+      fields: { first_name: firstName(member.fullName) || 'member', name: cleanText(member.fullName, 100) || 'member', pin, login_url: memberLoginUrl(env, request, false) },
       idempotencyKey: `myf-pin-${memberId}-${randomId(12)}`
-    }, fetchImpl);
+    });
   } catch (e) {
     throw smsHttpError(e);
   }
   const now = new Date().toISOString();
-  const by = cleanText(admin.email || user.email || 'Admin', 254);
   const writes = [
     { type: 'set', path: `memberSecrets/${memberId}`, data: { pinHash: await hashPin(pin), updatedAt: now, updatedBy: by } },
     { type: 'update', path: `members/${memberId}`, data: { updatedAt: now, pinResetAt: now, pinResetBy: by, pinSentBySms: now }, deleteFields: ['pin'], mustExist: true }
@@ -617,9 +812,150 @@ async function handleAdminPinResetSms({ request, env, db, fetchImpl }) {
     writes.push({ type: 'update', path: `pinResetRequests/${requestId}`, data: { status: 'completed', processedBy: by, processedAt: now, updatedAt: now, deliveredBy: 'sms' }, mustExist: true });
   }
   await db.commit(writes);
-  return json({ ok: true, phone: `${phone.slice(0, 3)}****${phone.slice(-3)}`, batchId: result?.batch?.id || null });
+  return json({ ok: true, phone: maskPhone(phone), batchId: result?.batchId || null });
 }
 
+async function handleAdminMemberApproved({ request, env, db, fetchImpl }) {
+  const { admin, user } = await requireAdmin(request, env, db, fetchImpl);
+  const body = await readJson(request);
+  const ids = [...new Set((Array.isArray(body.memberIds) ? body.memberIds : []).filter(id => typeof id === 'string' && ID_RE.test(id)))].slice(0, 200);
+  if (!ids.length) throw new HttpError(400, 'Missing member');
+  if (!smsConfigured(env)) return json({ ok: true, sent: 0, skipped: ids.length });
+  const settings = await getSmsSettings(db);
+  if (!settings.templates.memberApproved.enabled) return json({ ok: true, sent: 0, skipped: ids.length });
+  let sent = 0;
+  for (const id of ids) {
+    const member = await db.get(`members/${id}`);
+    // Only for members that really are approved now, once each.
+    if (!member || member.approvalStatus !== 'approved' || member.approvalSmsAt || !canManageMember(admin, member)) continue;
+    const to = normalizePhone(member.contact || '');
+    if (!isValidPhone(to)) continue;
+    const r = await trySendTemplated({ env, db, fetchImpl, settings }, {
+      key: 'memberApproved', to, branchId: member.branchId || null, sentBy: cleanText(admin.email || user.email || 'Admin', 254),
+      label: `${cleanText(member.fullName, 100)} (${maskPhone(to)})`,
+      fields: { first_name: firstName(member.fullName) || 'member', name: cleanText(member.fullName, 100) || 'member', branch: cleanText(member.branchName, 100) || 'MYF', login_url: memberLoginUrl(env, request, false) },
+      idempotencyKey: `myf-approved-${id}`
+    });
+    if (r.sent) {
+      sent++;
+      await db.update(`members/${id}`, { approvalSmsAt: new Date().toISOString() });
+    }
+  }
+  return json({ ok: true, sent });
+}
+
+// ----- admins: accounts -----
+const ADMIN_ROLES = ['branch_admin', 'super_admin'];
+
+async function sendAdminPassword(ctx, request, key, adminDoc, password, sentBy) {
+  const to = normalizePhone(adminDoc.phone || '');
+  if (!smsConfigured(ctx.env) || !isValidPhone(to)) return { delivered: 'screen' };
+  try {
+    await sendTemplated(ctx, {
+      key, to, sentBy, branchId: null,
+      label: `Admin ${cleanText(adminDoc.fullName || adminDoc.email, 100)} (${maskPhone(to)})`,
+      fields: {
+        first_name: firstName(adminDoc.fullName) || 'there',
+        name: cleanText(adminDoc.fullName, 100) || adminDoc.email,
+        email: adminDoc.email,
+        password,
+        role: adminDoc.role === 'super_admin' ? 'Super Admin' : 'Branch Admin',
+        branch: adminDoc.branchName || 'All branches',
+        login_url: adminLoginUrl(ctx.env, request)
+      },
+      idempotencyKey: `myf-${key}-${randomId(16)}`
+    });
+    return { delivered: 'sms', phone: maskPhone(to) };
+  } catch (e) {
+    const err = smsHttpError(e);
+    return { delivered: 'screen', smsError: err.message };
+  }
+}
+
+async function handleAdminCreate({ request, env, db, fetchImpl }) {
+  const { admin, user } = await requireSuperAdmin(request, env, db, fetchImpl);
+  const body = await readJson(request);
+  const fullName = cleanText(body.fullName, 100);
+  const email = cleanText(body.email, 254).toLowerCase();
+  const phone = normalizePhone(cleanText(body.phone, 30));
+  const role = ADMIN_ROLES.includes(body.role) ? body.role : 'branch_admin';
+  const branchId = cleanText(body.branchId, 128);
+  const errors = {};
+  if (fullName.length < 2) errors.fullName = 'Enter the admin\'s full name';
+  if (!isValidEmail(email)) errors.email = 'Enter a valid email address';
+  if (!isValidPhone(phone)) errors.phone = 'Enter a valid phone number, e.g. 0244123456';
+  if (role === 'branch_admin' && !ID_RE.test(branchId)) errors.branchId = 'Choose a branch';
+  if (Object.keys(errors).length) throw new HttpError(400, 'Please correct the highlighted fields', { errors });
+  let branch = null;
+  if (role === 'branch_admin') {
+    branch = await db.get(`branches/${branchId}`);
+    if (!branch) throw new HttpError(400, 'Please choose a valid branch', { errors: { branchId: 'Unknown branch' } });
+  }
+  await rateLimit(db, 'admin-create', user.uid, 20, 60 * 60 * 1000);
+
+  const password = generatePassword();
+  let uid;
+  try {
+    uid = await createAuthUser(env, { email, password, displayName: fullName }, fetchImpl);
+  } catch (e) {
+    if (e instanceof AuthAdminError && e.code === 'EMAIL_EXISTS') throw new HttpError(409, 'This email already has an account. Use a different email.', { errors: { email: 'Already in use' } });
+    throw e;
+  }
+  const now = new Date().toISOString();
+  const by = cleanText(admin.email || user.email || 'Super Admin', 254);
+  const doc = {
+    email, fullName, name: fullName, phone, role,
+    branchId: role === 'branch_admin' ? branchId : null,
+    branchName: role === 'branch_admin' ? cleanText(branch.name, 100) : 'All Branches',
+    createdAt: now, createdBy: by
+  };
+  await db.set(`users/${uid}`, doc);
+  const delivery = await sendAdminPassword({ env, db, fetchImpl }, request, 'adminWelcome', doc, password, by);
+  return json({ ok: true, uid, ...delivery, ...(delivery.delivered === 'screen' ? { password } : {}) }, 201);
+}
+
+async function handleAdminResetPassword({ request, env, db, fetchImpl }) {
+  const { admin, user } = await requireSuperAdmin(request, env, db, fetchImpl);
+  const body = await readJson(request);
+  const uid = typeof body.uid === 'string' && ID_RE.test(body.uid) ? body.uid : '';
+  const target = uid ? await db.get(`users/${uid}`) : null;
+  if (!target) throw new HttpError(404, 'Admin not found');
+  if (uid === user.uid) throw new HttpError(400, 'Change your own password under Settings');
+  await rateLimit(db, 'admin-pw-reset', user.uid, 20, 60 * 60 * 1000);
+  const by = cleanText(admin.email || user.email || 'Super Admin', 254);
+  const password = generatePassword();
+  const ctx = { env, db, fetchImpl };
+  const to = normalizePhone(target.phone || '');
+  if (smsConfigured(env) && isValidPhone(to)) {
+    // Text first so a failed SMS leaves the old password working.
+    const res = await sendAdminPassword(ctx, request, 'adminPassword', target, password, by);
+    if (res.delivered !== 'sms') throw new HttpError(502, res.smsError || 'The SMS could not be sent. The password was not changed.', { code: 'sms_failed' });
+    await setAuthPassword(env, uid, password, fetchImpl);
+    await db.update(`users/${uid}`, { passwordResetAt: new Date().toISOString(), passwordResetBy: by });
+    return json({ ok: true, delivered: 'sms', phone: res.phone });
+  }
+  await setAuthPassword(env, uid, password, fetchImpl);
+  await db.update(`users/${uid}`, { passwordResetAt: new Date().toISOString(), passwordResetBy: by });
+  return json({ ok: true, delivered: 'screen', password });
+}
+
+async function handleAdminRemove({ request, env, db, fetchImpl }) {
+  const { user } = await requireSuperAdmin(request, env, db, fetchImpl);
+  const body = await readJson(request);
+  const uid = typeof body.uid === 'string' && ID_RE.test(body.uid) ? body.uid : '';
+  if (!uid || !(await db.get(`users/${uid}`))) throw new HttpError(404, 'Admin not found');
+  if (uid === user.uid) throw new HttpError(400, 'You cannot remove your own account');
+  // Disable the login as well as removing the admin profile.
+  try {
+    await setAuthDisabled(env, uid, true, fetchImpl);
+  } catch (e) {
+    if (!(e instanceof AuthAdminError && e.code === 'USER_NOT_FOUND')) throw e;
+  }
+  await db.commit([{ type: 'delete', path: `users/${uid}` }]);
+  return json({ ok: true });
+}
+
+// ----- admins: bulk SMS -----
 function cleanSmsMessage(v) {
   if (typeof v !== 'string') return '';
   return v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '').trim();
@@ -631,7 +967,7 @@ async function resolveAudience(db, admin, audience) {
   let members = [];
   let label = 'All approved members';
   if (a.type === 'members') {
-    const ids = [...new Set((Array.isArray(a.memberIds) ? a.memberIds : []).filter(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id)))];
+    const ids = [...new Set((Array.isArray(a.memberIds) ? a.memberIds : []).filter(id => typeof id === 'string' && ID_RE.test(id)))];
     if (!ids.length) throw new HttpError(400, 'Select at least one member');
     if (ids.length > 1000) throw new HttpError(400, 'Select at most 1,000 members, or send to a whole branch instead');
     for (let i = 0; i < ids.length; i += 50) {
@@ -642,7 +978,7 @@ async function resolveAudience(db, admin, audience) {
     label = `${ids.length} selected member${ids.length === 1 ? '' : 's'}`;
   } else {
     const filters = [['approvalStatus', '==', 'approved']];
-    const branchId = scopeBranch || (a.type === 'branch' && typeof a.branchId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(a.branchId) ? a.branchId : null);
+    const branchId = scopeBranch || (a.type === 'branch' && typeof a.branchId === 'string' && ID_RE.test(a.branchId) ? a.branchId : null);
     if (a.type === 'branch' && !branchId) throw new HttpError(400, 'Choose a branch');
     if (branchId) filters.push(['branchId', '==', branchId]);
     if (MEMBER_TYPES.includes(a.memberType)) filters.push(['type', '==', a.memberType]);
@@ -679,13 +1015,15 @@ async function prepareBulkSms(request, env, db, fetchImpl) {
     throw new HttpError(400, `Unknown field${unknown.length === 1 ? '' : 's'}: ${unknown.map(f => `{${f}}`).join(', ')}. You can use ${SMS_FIELDS.map(f => `{${f}}`).join(', ')}.`);
   }
   if (!smsConfigured(env)) throw new HttpError(503, 'SMS is not set up yet. Add the ProfJero SMS key in Cloudflare.', { code: 'sms_unavailable' });
+  const settings = await getSmsSettings(db);
+  const senderId = await chooseSender(env, settings, typeof body.senderId === 'string' ? body.senderId.trim() : '', fetchImpl);
   const audience = await resolveAudience(db, ctx.admin, body.audience);
   if (!audience.recipients.length) throw new HttpError(400, 'No approved members with a valid phone number match this audience');
-  return { ...ctx, body, message, audience };
+  return { ...ctx, body, message, audience, senderId };
 }
 
 async function handleAdminSmsEstimate({ request, env, db, fetchImpl }) {
-  const { message, audience } = await prepareBulkSms(request, env, db, fetchImpl);
+  const { message, audience, senderId } = await prepareBulkSms(request, env, db, fetchImpl);
   let estimate;
   try {
     estimate = await estimateSms(env, { message, recipients: audience.recipients }, fetchImpl);
@@ -695,6 +1033,7 @@ async function handleAdminSmsEstimate({ request, env, db, fetchImpl }) {
   const sample = renderSms(message, audience.recipients[0].fields);
   return json({
     ok: true,
+    senderId,
     label: audience.label,
     recipients: audience.recipients.length,
     skipped: audience.skipped,
@@ -707,7 +1046,7 @@ async function handleAdminSmsEstimate({ request, env, db, fetchImpl }) {
 }
 
 async function handleAdminSmsSend({ request, env, db, fetchImpl }) {
-  const { message, audience, body, admin, user } = await prepareBulkSms(request, env, db, fetchImpl);
+  const { message, audience, body, admin, user, senderId } = await prepareBulkSms(request, env, db, fetchImpl);
   const requestId = typeof body.requestId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(body.requestId) ? body.requestId : '';
   if (!requestId) throw new HttpError(400, 'Missing request id');
   let scheduleAt = null;
@@ -724,13 +1063,15 @@ async function handleAdminSmsSend({ request, env, db, fetchImpl }) {
 
   let result;
   try {
-    result = await sendSms(env, { message, recipients: audience.recipients, scheduleAt, idempotencyKey: `myf-bulk-${requestId}` }, fetchImpl);
+    result = await sendSms(env, { senderId, message, recipients: audience.recipients, scheduleAt, idempotencyKey: `myf-bulk-${requestId}` }, fetchImpl);
   } catch (e) {
     throw smsHttpError(e);
   }
-  const now = new Date().toISOString();
   const record = {
+    id: requestId,
+    kind: 'bulk',
     message,
+    senderId,
     audience: audience.label,
     recipients: audience.recipients.length,
     skipped: audience.skipped,
@@ -741,16 +1082,12 @@ async function handleAdminSmsSend({ request, env, db, fetchImpl }) {
     status: result?.batch?.status || result?.campaign?.status || 'submitted',
     unitsReserved: result?.batch?.totalUnitsReserved ?? result?.campaign?.estimate?.units ?? null,
     unitsCharged: result?.batch?.totalUnitsCharged ?? 0,
-    deliveredCount: 0,
-    failedCount: 0,
     sentBy: cleanText(admin.email || user.email || 'Admin', 254),
     sentByUid: user.uid,
-    branchId: admin.role === 'branch_admin' ? admin.branchId : null,
-    createdAt: now,
-    updatedAt: now
+    branchId: admin.role === 'branch_admin' ? admin.branchId : null
   };
-  await db.set(`smsBatches/${requestId}`, record);
-  return json({ ok: true, batch: { id: requestId, ...record } }, 201);
+  await logSms(db, record);
+  return json({ ok: true, batch: record }, 201);
 }
 
 async function handleAdminSmsBatch({ request, env, db, fetchImpl }) {
@@ -769,6 +1106,7 @@ async function handleAdminSmsBatch({ request, env, db, fetchImpl }) {
   }
   const b = data?.batch || {};
   const records = Array.isArray(data?.records) ? data.records : [];
+  // Only counts are copied: the provider's copy of the text is never stored (it may contain a PIN).
   const update = {
     status: cleanText(b.status, 40) || record.status,
     unitsCharged: Number(b.totalUnitsCharged) || 0,
@@ -783,14 +1121,57 @@ async function handleAdminSmsBatch({ request, env, db, fetchImpl }) {
 
 async function handleAdminSmsStatus({ request, env, db, fetchImpl }) {
   await requireAdmin(request, env, db, fetchImpl);
-  if (!smsConfigured(env)) return json({ ok: true, configured: false });
+  if (!smsConfigured(env)) return json({ ok: true, configured: false, senderIds: [] });
+  __resetSenderCache(); // fresh list whenever the SMS page is opened
+  const settings = await getSmsSettings(db);
+  const senderIds = await approvedSenders(env, fetchImpl);
+  let defaultSenderId = '';
+  try { defaultSenderId = await chooseSender(env, settings, '', fetchImpl); } catch { /* none approved */ }
+  const out = { ok: true, configured: true, senderIds, defaultSenderId, selfResetLimit: SELF_RESET_LIMIT };
   try {
     const bal = await getSmsBalance(env, fetchImpl);
-    return json({ ok: true, configured: true, senderId: env.PROFJERO_SMS_SENDER_ID, availableUnits: bal.availableUnits, lowBalance: Boolean(bal.lowBalance) });
+    return json({ ...out, availableUnits: bal.availableUnits, lowBalance: Boolean(bal.lowBalance) });
   } catch (e) {
     console.error('[api] SMS balance error:', e.status, e.message);
-    return json({ ok: true, configured: true, senderId: env.PROFJERO_SMS_SENDER_ID, availableUnits: null, balanceError: 'Could not read the SMS balance' });
+    return json({ ...out, availableUnits: null, balanceError: 'Could not read the SMS balance' });
   }
+}
+
+async function handleAdminSmsSettingsGet({ request, env, db, fetchImpl }) {
+  await requireAdmin(request, env, db, fetchImpl);
+  const settings = await getSmsSettings(db);
+  const templates = {};
+  for (const [key, def] of Object.entries(SMS_TEMPLATES)) {
+    templates[key] = {
+      ...settings.templates[key], label: def.label, description: def.description, fields: def.fields,
+      required: def.required, optional: Boolean(def.optional), defaultText: def.text
+    };
+  }
+  return json({ ok: true, templates, defaultSenderId: settings.defaultSenderId });
+}
+
+async function handleAdminSmsSettingsSave({ request, env, db, fetchImpl }) {
+  const { admin, user } = await requireSuperAdmin(request, env, db, fetchImpl);
+  const body = await readJson(request);
+  const input = body.templates && typeof body.templates === 'object' ? body.templates : {};
+  const current = await getSmsSettings(db);
+  const templates = {};
+  const errors = {};
+  for (const [key, def] of Object.entries(SMS_TEMPLATES)) {
+    const t = input[key] && typeof input[key] === 'object' ? input[key] : current.templates[key];
+    const text = cleanSmsMessage(t.text);
+    const err = validateTemplate(key, text);
+    if (err) errors[key] = err;
+    templates[key] = { text, enabled: def.optional ? t.enabled !== false : true };
+  }
+  if (Object.keys(errors).length) throw new HttpError(400, Object.values(errors)[0], { errors });
+  let defaultSenderId = typeof body.defaultSenderId === 'string' ? body.defaultSenderId.trim() : current.defaultSenderId;
+  if (defaultSenderId && smsConfigured(env)) {
+    __resetSenderCache();
+    await chooseSender(env, current, defaultSenderId, fetchImpl);
+  }
+  await db.set(SMS_SETTINGS_PATH, { templates, defaultSenderId, updatedAt: new Date().toISOString(), updatedBy: cleanText(admin.email || user.email || '', 254) });
+  return json({ ok: true });
 }
 
 const routes = {
@@ -806,7 +1187,13 @@ const routes = {
   'POST /api/admin/sms/estimate': handleAdminSmsEstimate,
   'POST /api/admin/sms/send': handleAdminSmsSend,
   'POST /api/admin/sms/batch': handleAdminSmsBatch,
-  'POST /api/admin/pin-reset-sms': handleAdminPinResetSms
+  'POST /api/admin/pin-reset-sms': handleAdminPinResetSms,
+  'POST /api/admin/member-approved': handleAdminMemberApproved,
+  'GET /api/admin/sms/settings': handleAdminSmsSettingsGet,
+  'POST /api/admin/sms/settings': handleAdminSmsSettingsSave,
+  'POST /api/admin/admins/create': handleAdminCreate,
+  'POST /api/admin/admins/reset-password': handleAdminResetPassword,
+  'POST /api/admin/admins/remove': handleAdminRemove
 };
 
 export async function handle(request, env = {}, { fetchImpl = fetch } = {}) {

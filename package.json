@@ -6,9 +6,9 @@
   "scripts": {
     "test": "node --test tests/unit/**/*.test.js",
     "test:rules": "firebase emulators:exec --only firestore --project demo-myf \"node --test tests/rules/**/*.test.js\"",
-    "test:api": "firebase emulators:exec --only firestore --project demo-myf \"node --test tests/api/**/*.test.js\"",
+    "test:api": "firebase emulators:exec --only firestore,auth --project demo-myf \"node --test tests/api/**/*.test.js\"",
     "test:e2e": "firebase emulators:exec --only firestore,auth --project methodist-youth-fellowship \"node --test --test-concurrency=1 tests/e2e/**/*.test.js\"",
-    "test:all": "npm test && firebase emulators:exec --only firestore --project demo-myf \"node --test --test-concurrency=1 tests/rules/**/*.test.js tests/api/**/*.test.js\" && npm run test:e2e",
+    "test:all": "npm test && firebase emulators:exec --only firestore,auth --project demo-myf \"node --test --test-concurrency=1 tests/rules/**/*.test.js tests/api/**/*.test.js\" && npm run test:e2e",
     "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes"
   },
   "devDependencies": {

@@ -54,18 +54,19 @@ export async function signJwt(payload, privateKeyPem, header = {}) {
 }
 
 // ---------- OAuth access token ----------
-let tokenCache = { token: null, exp: 0, email: null };
+export const SCOPE_DATASTORE = 'https://www.googleapis.com/auth/datastore';
+export const SCOPE_IDENTITY = 'https://www.googleapis.com/auth/identitytoolkit';
+let tokenCache = new Map(); // scope -> { token, exp, email }
 
-export async function getAccessToken(env, fetchImpl = fetch) {
+export async function getAccessToken(env, fetchImpl = fetch, scope = SCOPE_DATASTORE) {
   const sa = getServiceAccount(env);
   const now = Math.floor(Date.now() / 1000);
-  if (tokenCache.token && tokenCache.email === sa.client_email && tokenCache.exp - 60 > now) {
-    return tokenCache.token;
-  }
+  const cached = tokenCache.get(scope);
+  if (cached && cached.email === sa.client_email && cached.exp - 60 > now) return cached.token;
   const assertion = await signJwt(
     {
       iss: sa.client_email,
-      scope: 'https://www.googleapis.com/auth/datastore',
+      scope,
       aud: 'https://oauth2.googleapis.com/token',
       iat: now,
       exp: now + 3600
@@ -80,7 +81,7 @@ export async function getAccessToken(env, fetchImpl = fetch) {
   });
   if (!res.ok) throw new Error(`Google token exchange failed (${res.status})`);
   const data = await res.json();
-  tokenCache = { token: data.access_token, exp: now + (data.expires_in || 3600), email: sa.client_email };
+  tokenCache.set(scope, { token: data.access_token, exp: now + (data.expires_in || 3600), email: sa.client_email });
   return data.access_token;
 }
 
@@ -169,7 +170,7 @@ export async function verifyIdToken(env, token, fetchImpl = fetch) {
 
 // Exposed for tests.
 export function __resetCaches() {
-  tokenCache = { token: null, exp: 0, email: null };
+  tokenCache = new Map();
   jwksCache = { keys: null, exp: 0 };
   cachedAccount = null;
   keyCache.clear();

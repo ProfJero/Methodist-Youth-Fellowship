@@ -167,7 +167,7 @@
         title: '<i class="fa-solid fa-comment-sms" aria-hidden="true"></i> Reset your PIN',
         body: `<div class="modal-body">
             <form id="smsStep1" novalidate>
-              <p class="muted small">We'll text a 6-digit code to your registered phone number. Enter it here to choose a new PIN.</p>
+              <p class="muted small">We'll text a 6-digit code to your registered phone number. Enter it here to choose a new PIN &mdash; no admin needed. You can do this yourself up to 3 times; after that an admin will help you.</p>
               <div class="field mt-2"><label for="smsPhone">Registered phone number</label>
                 <input id="smsPhone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="0244123456" required value="${esc(document.getElementById('phone').value)}"></div>
               <div id="smsErr1" class="alert alert-danger mt-2" role="alert" hidden></div>
@@ -236,11 +236,13 @@
           }
           const login = await api('login', { phone, pin: newPin.value() });
           await loginWithToken(login.token, login.member.fullName);
-          toast('Your PIN has been changed. Welcome back!', 'success');
+          const left = res.resetsLeft;
+          toast(`Your PIN has been changed. Welcome back!${left === 0 ? ' That was your last self-service reset.' : left > 0 ? ` (${left} self-service reset${left === 1 ? '' : 's'} left)` : ''}`, 'success');
           location.replace(next);
         } catch (err) {
           setBusy(btn, false);
           showErr('#smsErr2', err.message);
+          if (err.data?.code === 'reset_limit') { $('#smsVerifyBtn').disabled = true; return; }
           if (err.data?.code === 'invalid_code') { $('#smsCode').value = ''; $('#smsCode').focus(); }
         }
       });

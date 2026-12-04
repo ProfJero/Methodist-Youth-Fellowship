@@ -3,9 +3,14 @@ import http from 'node:http';
 import { renderSms, smsPages } from '../../shared/api/lib/sms.js';
 
 export const FAKE_SMS_KEY = 'pk_live_test_key';
+const DEFAULT_SENDERS = [
+  { senderId: 'MYF-ASKESE', status: 'approved' },
+  { senderId: 'MYF-YOUTH', status: 'approved' },
+  { senderId: 'MYF-PENDING', status: 'pending' }
+];
 
 export async function startFakeSms() {
-  const state = { sent: [], estimates: 0, balance: 1000, failNext: null, idempotency: new Map(), batches: new Map() };
+  const state = { sent: [], estimates: 0, balance: 1000, failNext: null, idempotency: new Map(), batches: new Map(), senderIds: [...DEFAULT_SENDERS] };
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);
@@ -14,7 +19,7 @@ export async function startFakeSms() {
     const error = (status, message) => reply(status, { error: { code: `http_${status}`, message, requestId: 'test' } });
 
     if (req.headers.authorization !== `Bearer ${FAKE_SMS_KEY}`) return error(401, 'Invalid API key');
-    if (state.failNext) { const s = state.failNext; state.failNext = null; return error(s, 'Simulated failure'); }
+    if (state.failNext && req.method === 'POST' && req.url === '/v1/sms/send') { const s = state.failNext; state.failNext = null; return error(s, 'Simulated failure'); }
 
     const toMessages = () => body.recipients.map(r => {
       const phone = typeof r === 'string' ? r : r.phone;
@@ -22,6 +27,7 @@ export async function startFakeSms() {
       return { phone, text, units: smsPages(text).pages };
     });
 
+    if (req.method === 'GET' && req.url === '/v1/sender-ids') return reply(200, { senderIds: state.senderIds, count: state.senderIds.length });
     if (req.method === 'GET' && req.url === '/v1/balance') return reply(200, { availableUnits: state.balance, lowBalance: state.balance < 50 });
     if (req.method === 'POST' && req.url === '/v1/sms/estimate') {
       state.estimates++;
@@ -34,6 +40,7 @@ export async function startFakeSms() {
       if (!key || key.length < 8 || key.length > 120) return error(400, 'Idempotency-Key header is required');
       if (state.idempotency.has(key)) return reply(200, state.idempotency.get(key));
       if (!body.senderId) return error(400, 'senderId is required');
+      if (!state.senderIds.some(s => s.senderId === body.senderId && s.status === 'approved')) return error(403, 'Sender ID is not approved for you');
       const msgs = toMessages();
       const units = msgs.reduce((a, m) => a + m.units, 0);
       if (units > state.balance) return error(402, 'Insufficient units.');
@@ -67,7 +74,7 @@ export async function startFakeSms() {
     url,
     state,
     env: { PROFJERO_SMS_API_KEY: FAKE_SMS_KEY, PROFJERO_SMS_SENDER_ID: 'MYF-ASKESE', PROFJERO_SMS_BASE_URL: url },
-    reset() { state.sent = []; state.estimates = 0; state.balance = 1000; state.failNext = null; state.idempotency.clear(); state.batches.clear(); },
+    reset() { state.sent = []; state.estimates = 0; state.balance = 1000; state.failNext = null; state.idempotency.clear(); state.batches.clear(); state.senderIds = [...DEFAULT_SENDERS]; },
     lastTo(phone) { return [...state.sent].reverse().find(s => s.to === phone); },
     close() { server.close(); }
   };
