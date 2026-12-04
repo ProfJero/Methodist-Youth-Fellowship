@@ -212,3 +212,47 @@ export function renderTemplate(key, text, fields) {
   for (const f of def?.secret || []) masked[f] = '****';
   return { text: renderSms(text, fields), masked: renderSms(text, masked) };
 }
+
+// ---------- custom phone numbers typed by an admin ----------
+export const MAX_CUSTOM_NUMBERS = 1000;
+
+/** Same rules as the server's phone validation: "+233 24 412 3456" -> "0244123456". */
+export function normalizeSmsNumber(input) {
+  let p = String(input || '').trim().replace(/[\s\-().]/g, '');
+  if (p.startsWith('+233')) p = '0' + p.slice(4);
+  else if (p.startsWith('00233')) p = '0' + p.slice(5);
+  else if (/^233\d{9}$/.test(p)) p = '0' + p.slice(3);
+  else if (/^\d{9}$/.test(p)) p = '0' + p;
+  else if (p.startsWith('00')) p = '+' + p.slice(2);
+  return /^0\d{9}$/.test(p) || /^\+\d{8,15}$/.test(p) ? p : '';
+}
+
+/**
+ * Parses numbers typed one per line (or separated by commas/semicolons). A name may follow a
+ * number on the same line: "0244123456, Kofi Mensah". Returns { numbers: [{ phone, name }], invalid: [] }.
+ */
+export function parseNumberList(text) {
+  const numbers = [];
+  const invalid = [];
+  const seen = new Set();
+  for (const line of String(text || '').split(/\r?\n/)) {
+    let last = null;
+    for (const raw of line.split(/[,;\t]/)) {
+      const token = raw.trim();
+      if (!token) continue;
+      if (/^[+\d\s\-().]+$/.test(token) && /\d{6,}/.test(token.replace(/\D/g, ''))) {
+        const phone = normalizeSmsNumber(token);
+        if (!phone) { invalid.push(token.slice(0, 30)); last = null; continue; }
+        if (seen.has(phone)) { last = null; continue; }
+        seen.add(phone);
+        last = { phone, name: '' };
+        numbers.push(last);
+      } else if (last && !last.name) {
+        last.name = token.replace(/[<>{}]/g, '').slice(0, 60);
+      } else {
+        invalid.push(token.slice(0, 30));
+      }
+    }
+  }
+  return { numbers, invalid };
+}

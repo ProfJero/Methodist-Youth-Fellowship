@@ -14,7 +14,8 @@ Firebase (Firestore + Auth) for data, Cloudinary for images and ProfJero Connect
 
 | | Visitor | Pending / rejected | Approved member | Admin |
 | --- | :-: | :-: | :-: | :-: |
-| Announcements, daily devotion, verse of the day | ✅ | ✅ | ✅ | ✅ |
+| Announcements, daily devotion, word for today (once their publish time has passed) | ✅ | ✅ | ✅ | ✅ |
+| Scheduled and draft content | ❌ | ❌ | ❌ | ✅ |
 | Register / reset PIN (SMS code or admin request) | ✅ | ✅ | ✅ | – |
 | Send bulk SMS, text a new PIN to a member | ❌ | ❌ | ❌ | ✅ (branch admins: own branch) |
 | Member directory, profiles, chat, presence | ❌ | ❌ (own record only) | ✅ approved members only | ✅ |
@@ -70,12 +71,40 @@ The API key stays on the server; browsers only call `/api/...`.
   server and texted to the new admin; the Super Admin never sees it (it is shown once only if SMS is not set up).
   *Reset password* texts a new random password; *Remove* deletes the admin profile and disables the login.
 * **Member PINs from admins:** resetting a PIN (or adding a member by hand) can text a random PIN to the member.
-* **Bulk SMS:** all approved members, one branch, a membership type or hand-picked members; `{first_name}`,
-  `{name}`, `{branch}`; cost check; scheduling. Branch admins only reach their own branch.
+* **Bulk SMS:** all approved members, one branch, a membership type or hand-picked members, plus any other
+  phone numbers typed or pasted in (one per line, optional name after a comma; up to 1,000). `{first_name}`,
+  `{name}`, `{branch}` (typed numbers without a name are greeted as "Friend"); cost check; send later.
+  Branch admins only reach their own branch's members.
+* **Scheduled & repeating SMS** (*SMS Messages → Scheduled*): once, daily, weekly, monthly or yearly, with an
+  optional end date and quick starts (Youth Week, Christmas, New Year, Easter, weekly meeting). Upcoming sends
+  are booked with ProfJero ahead of time (up to 5 within 35 days) and topped up automatically whenever the
+  site is used (at most every 3 hours) and when the Scheduled page is opened, so no server cron is needed.
+  Pausing, editing or deleting cancels the booked sends. Stored server-only in `smsSchedules`.
+* **Buy SMS** (*SMS Messages → Buy SMS*): ProfJero packages or a custom number of units; payment by Mobile
+  Money or card on the ProfJero checkout page, which returns to `?tab=sms&payment=return`. Purchases are kept
+  server-only in `smsPayments`. Set `ADMIN_SITE_URL` (e.g. `https://myf-askese.pages.dev`) on the admin
+  Pages project if the return address should differ from the address the admin used.
 * **Message history** (`smsBatches`, read-only for admins) includes automatic messages, with PINs, codes and
   passwords shown as `****`. Note that ProfJero's own dashboard still shows the full text it delivered.
 * Limits: registration texts are capped at 300 a day (protects the wallet from fake sign-ups); codes 3 per
   number and 5 per device per hour.
+
+### Content scheduling
+* **Announcements:** formatted text (bold, italic, underline, fonts, sizes, colours, lists, alignment, links).
+  The HTML is cleaned by an allow-list (`admin/js/richtext.js`, same copy in `members/assets/`) when saved and
+  again when shown. Publish now, schedule for a date and time, or keep as a draft.
+* **Devotionals** and **Word for Today:** month planner — click a day, write, *Save & next day* to plan a
+  whole month in one sitting. Devotionals can also be imported from CSV
+  (`date,title,verse,reference,message,prayer`). Each item appears at midnight (Ghana time) on its date.
+  Days without a Word for Today fall back to the built-in verse list.
+* Visibility is enforced by the Firestore rules (`publishAt <= request.time`), not just hidden in the page.
+* Older announcements/devotionals get a `publishAt` automatically the first time the server runs.
+
+### Offline use (admin portal)
+The admin portal is installable and works offline: pages load from a service worker cache, data comes from
+Firestore's on-device copy, and changes made offline (announcements, devotionals, words, members) are saved on
+the device and synced when back online. SMS and payments need a connection. Logging out clears the device copy.
+Sections are cached after first load, so switching between them is instant and refreshes in the background.
 
 ### 2. Firestore rules and index
 ```bash
@@ -83,6 +112,8 @@ npm install
 npx firebase login
 npm run deploy:rules
 ```
+**Re-deploy the rules after this update** — they add the `dailyWords` collection and the publish-time checks;
+without them the Word for Today page cannot save.
 Deploy the rules **after** the new site code and secrets are live (the old pages read the members
 collection directly and stop working once the rules are on — that is intended).
 

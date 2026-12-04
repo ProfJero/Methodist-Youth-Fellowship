@@ -215,6 +215,10 @@
                     <i class="fas fa-bible"></i>
                     <span>Devotionals</span>
                 </a>
+                <a href="#" class="nav-item" data-tab="words">
+                    <i class="fas fa-quote-left"></i>
+                    <span>Word for Today</span>
+                </a>
                 <a href="#" class="nav-item" data-tab="pending">
                     <i class="fas fa-clock"></i>
                     <span>Pending Approvals</span>
@@ -272,245 +276,27 @@
     </div>
 </div>
 
-<!-- PWA Service Worker Registration
+<!-- Offline notice + service worker (works offline after the first visit) -->
+<div id="offlineBanner" class="offline-banner" role="status" hidden>
+    <i class="fas fa-wifi"></i>
+    <span><strong>You're offline.</strong> Keep working — changes are saved on this device and sync automatically when you're back online. Sending SMS and uploading pictures need internet.</span>
+</div>
 <script>
-// PWA Install Variables for Admin
-let deferredPrompt = null;
-let installPopupShown = false;
-let isReloading = false; // Prevent multiple reloads
-
-function showInstallPopup() {
-    if (installPopupShown) return;
-    if (window.matchMedia('(display-mode: standalone)').matches) return;
-    if (localStorage.getItem('adminInstallPromptDismissed') === 'true') return;
-    
-    const popupHtml = `
-        <div class="install-popup-overlay" id="installPopupOverlay">
-            <div class="install-popup">
-                <div class="install-popup-content">
-                    <div class="install-popup-icon">
-                        <i class="fas fa-user-shield"></i>
-                    </div>
-                    <div class="install-popup-text">
-                        <h4><i class="fas fa-rocket"></i> Install MYF Admin App</h4>
-                        <p>Manage members faster with the dedicated admin app!</p>
-                    </div>
-                </div>
-                <div class="install-popup-buttons">
-                    <button id="installNowBtn" class="install-btn">
-                        <i class="fas fa-download"></i> Install Now
-                    </button>
-                    <button id="dismissInstallBtn" class="dismiss-install-btn">
-                        <i class="fas fa-times"></i> Maybe Later
-                    </button>
-                </div>
-            </div>
-        </div>
-    `;
-    
-    const popupContainer = document.createElement('div');
-    popupContainer.innerHTML = popupHtml;
-    document.body.appendChild(popupContainer);
-    
-    const installBtn = document.getElementById('installNowBtn');
-    const dismissBtn = document.getElementById('dismissInstallBtn');
-    const overlay = document.getElementById('installPopupOverlay');
-    
-    if (installBtn) {
-        installBtn.addEventListener('click', async () => {
-            if (deferredPrompt) {
-                deferredPrompt.prompt();
-                const { outcome } = await deferredPrompt.userChoice;
-                if (outcome === 'accepted') {
-                    console.log('Admin accepted the install prompt');
-                    localStorage.setItem('adminAppInstalled', 'true');
-                    showToast("Thank you for installing MYF Admin! 🎉", 'success');
-                }
-                deferredPrompt = null;
-            } else {
-                showToast("Tap the menu button and select 'Add to Home Screen' to install.", 'info');
-            }
-            overlay.remove();
-            installPopupShown = true;
-            localStorage.setItem('adminInstallPromptDismissed', 'true');
-        });
+(function () {
+    var banner = document.getElementById('offlineBanner');
+    function update() {
+        banner.hidden = navigator.onLine;
+        document.documentElement.classList.toggle('is-offline', !navigator.onLine);
     }
-    
-    if (dismissBtn) {
-        dismissBtn.addEventListener('click', () => {
-            overlay.remove();
-            installPopupShown = true;
-            localStorage.setItem('adminInstallPromptDismissed', 'true');
-            showToast("You can install the admin app later from the browser menu.", 'info');
-        });
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    update();
+    var local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || local) && !window.__MYF_EMULATORS__) {
+        window.addEventListener('load', function () { navigator.serviceWorker.register('/service-worker.js').catch(function () {}); });
     }
-}
-
-// Listen for beforeinstallprompt event
-window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    deferredPrompt = e;
-    setTimeout(() => {
-        showInstallPopup();
-    }, 2000);
-});
-
-// iOS support
-function isIOS() {
-    return /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-}
-
-if (isIOS()) {
-    setTimeout(() => {
-        if (!installPopupShown && !localStorage.getItem('adminInstallPromptDismissed') && 
-            !window.matchMedia('(display-mode: standalone)').matches) {
-            const iosPopupHtml = `
-                <div class="install-popup-overlay" id="installPopupOverlay">
-                    <div class="install-popup">
-                        <div class="install-popup-content">
-                            <div class="install-popup-icon">
-                                <i class="fab fa-apple"></i>
-                            </div>
-                            <div class="install-popup-text">
-                                <h4><i class="fas fa-rocket"></i> Install on iOS</h4>
-                                <p>Tap <i class="fas fa-share-alt"></i> Share → Add to Home Screen</p>
-                            </div>
-                        </div>
-                        <div class="install-popup-buttons">
-                            <button id="dismissInstallBtn" class="dismiss-install-btn">
-                                <i class="fas fa-times"></i> Dismiss
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            `;
-            const popupContainer = document.createElement('div');
-            popupContainer.innerHTML = iosPopupHtml;
-            document.body.appendChild(popupContainer);
-            
-            document.getElementById('dismissInstallBtn')?.addEventListener('click', () => {
-                popupContainer.remove();
-                localStorage.setItem('adminInstallPromptDismissed', 'true');
-            });
-            installPopupShown = true;
-        }
-    }, 2000);
-}
-
-window.addEventListener('appinstalled', () => {
-    console.log('Admin PWA was installed');
-    localStorage.setItem('adminAppInstalled', 'true');
-    deferredPrompt = null;
-    const popup = document.getElementById('installPopupOverlay');
-    if (popup) popup.remove();
-});
-
-// Service Worker Registration - with better error handling
-if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-        // Small delay to ensure page is fully loaded
-        setTimeout(() => {
-            navigator.serviceWorker.register('/service-worker.js')
-                .then(reg => {
-                    console.log('Admin Service Worker registered:', reg.scope);
-                    
-                    // Check for updates without auto-reloading
-                    reg.addEventListener('updatefound', () => {
-                        const newWorker = reg.installing;
-                        newWorker.addEventListener('statechange', () => {
-                            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                                // Show notification instead of auto-reload
-                                showToast("New admin version available! Refresh to update.", 'info');
-                            }
-                        });
-                    });
-                })
-                .catch(err => {
-                    console.error('Admin Service Worker registration failed:', err);
-                    // Service worker failed but app still works - just log it
-                });
-        }, 1000);
-    });
-}
-
-// Online/Offline detection - WITHOUT auto-reload
-function updateConnectionStatus() {
-    let statusBar = document.getElementById('connectionStatus');
-    if (!statusBar) {
-        statusBar = document.createElement('div');
-        statusBar.id = 'connectionStatus';
-        statusBar.className = 'connection-status';
-        document.body.insertBefore(statusBar, document.body.firstChild);
-    }
-    
-    if (!navigator.onLine) {
-        statusBar.textContent = '📡 You are offline. Admin features may be limited.';
-        statusBar.className = 'connection-status offline';
-        statusBar.style.display = 'block';
-    } else {
-        statusBar.textContent = '✅ You are back online!';
-        statusBar.className = 'connection-status online';
-        statusBar.style.display = 'block';
-        
-        // Remove after 3 seconds without reloading
-        setTimeout(() => {
-            if (statusBar) {
-                statusBar.style.display = 'none';
-            }
-        }, 3000);
-        
-        // DO NOT reload the page - let the user continue what they were doing
-        console.log('Back online - no automatic reload');
-    }
-}
-
-// Simple toast notification function
-function showToast(message, type = 'success') {
-    const existingToast = document.querySelector('.toast');
-    if (existingToast) existingToast.remove();
-    const toast = document.createElement('div');
-    toast.className = `toast toast-${type}`;
-    toast.innerHTML = `<i class="fas ${type === 'success' ? 'fa-check-circle' : 'fa-info-circle'}"></i><span>${message}</span>`;
-    toast.style.cssText = `
-        position: fixed;
-        bottom: 20px;
-        right: 20px;
-        background: white;
-        padding: 12px 20px;
-        border-radius: 12px;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-        z-index: 10000;
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        font-family: 'Inter', sans-serif;
-        font-size: 14px;
-        border-left: 4px solid ${type === 'success' ? '#2e7d32' : '#0541c6'};
-    `;
-    document.body.appendChild(toast);
-    setTimeout(() => toast.remove(), 3000);
-}
-
-// Set initial connection status without flash
-document.addEventListener('DOMContentLoaded', () => {
-    // Don't show online status on initial load, only show if offline
-    if (!navigator.onLine) {
-        updateConnectionStatus();
-    }
-});
-
-// Listen for online/offline events without page reload
-window.addEventListener('online', () => {
-    console.log('Browser detected online');
-    updateConnectionStatus();
-    // Optionally refresh data but not the whole page
-    if (typeof refreshDashboardData === 'function') {
-        refreshDashboardData();
-    }
-});
-window.addEventListener('offline', updateConnectionStatus);
+})();
 </script>
--->
 
 <script type="module" src="app.js"></script>
 </body>

@@ -141,6 +141,10 @@ export class Firestore {
     return this.commit([{ type: 'set', path, data }]);
   }
 
+  delete(path) {
+    return this.commit([{ type: 'delete', path }]);
+  }
+
   update(path, data, deleteFields = []) {
     return this.commit([{ type: 'update', path, data, deleteFields, mustExist: true }]);
   }

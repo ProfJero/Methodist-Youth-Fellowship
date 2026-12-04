@@ -289,12 +289,16 @@ test('admin: bulk SMS to members, and PIN reset sent by SMS', async () => {
   await page.fill('#smsMessage', 'Hello ');
   await page.click('.sms-chip[data-field="first_name"]');
   await page.type('#smsMessage', ', rally is on Saturday at 4pm.');
-  await page.waitForSelector('#smsPreview >> text=rally is on Saturday');
+  await page.waitForSelector('#smsMessagePreview >> text=rally is on Saturday');
   await page.click('#smsEstimateBtn');
   await page.waitForSelector('#smsEstimate >> text=4 recipients');
   await shot(page, 'admin-sms', false);
   await page.click('#smsSendBtn');
+  await page.waitForSelector('text=SMS sent to 4 recipient(s)');
+  await page.click('#smsTabs [data-view="history"]');
   await page.waitForSelector('.sms-history-msg >> text=rally is on Saturday');
+  await page.click('#smsTabs [data-view="send"]');
+  await page.waitForSelector('#smsForm');
   const texts = sms.state.sent.map(s => s.text).sort();
   assert.equal(texts.length, 4, 'approved members only');
   assert.ok(texts.includes('Hello Kofi, rally is on Saturday at 4pm.'));
@@ -307,10 +311,14 @@ test('admin: bulk SMS to members, and PIN reset sent by SMS', async () => {
   await page.fill('#smsMessage', 'Esi, please call the secretary.');
   await page.selectOption('#smsSender', 'MYF-YOUTH');
   await page.click('#smsSendBtn');
+  await page.waitForSelector('text=SMS sent to 1 recipient(s)');
+  await page.click('#smsTabs [data-view="history"]');
   await page.waitForSelector('.sms-history-msg >> text=please call the secretary');
   assert.deepEqual(sms.state.sent.slice(4).map(s => s.to), ['0203334444']);
   assert.equal(sms.state.sent[4].senderId, 'MYF-YOUTH', 'chosen Sender ID used');
   assert.equal(sms.state.sent[0].senderId, 'MYF-ASKESE', 'default Sender ID');
+  await page.click('#smsTabs [data-view="send"]');
+  await page.waitForSelector('#smsSender');
   assert.deepEqual(await page.$$eval('#smsSender option', o => o.map(x => x.value)), ['MYF-ASKESE', 'MYF-YOUTH'], 'only approved Sender IDs listed');
 
   // PIN reset by SMS: the admin never sees the PIN.
@@ -393,6 +401,7 @@ test('Super Admin adds an admin: random password by SMS, new admin can log in; t
 
   // Customise the "New admin account" template first.
   await page.click('.nav-item[data-tab="sms"]');
+  await page.click('#smsTabs [data-view="automatic"]');
   await page.waitForSelector('.sms-tpl[data-key="adminWelcome"] .tpl-text');
   await page.fill('.sms-tpl[data-key="adminWelcome"] .tpl-text', 'Welcome {first_name}! Login {email} / {password} at {login_url}');
   await page.fill('.sms-tpl[data-key="newPin"] .tpl-text', 'No PIN here');
@@ -424,6 +433,7 @@ test('Super Admin adds an admin: random password by SMS, new admin can log in; t
 
   // History shows the message with the password hidden.
   await page.click('.nav-item[data-tab="sms"]');
+  await page.click('#smsTabs [data-view="history"]');
   await page.waitForSelector('.sms-history-msg >> text=Login yaw@example.com / ****');
   assert.ok(!(await page.content()).includes(password));
   await page.context().close();

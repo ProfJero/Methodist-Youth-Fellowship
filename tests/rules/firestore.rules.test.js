@@ -1,12 +1,13 @@
 // Security rules tests. Run with: npm run test:rules  (starts the Firestore emulator)
 import { test, before, after, beforeEach } from 'node:test';
 import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
 import {
   initializeTestEnvironment, assertSucceeds, assertFails
 } from '@firebase/rules-unit-testing';
 import {
   doc, getDoc, getDocs, setDoc, updateDoc, addDoc, deleteDoc, collection, query, where, collectionGroup,
-  serverTimestamp, deleteField
+  serverTimestamp, deleteField, orderBy, limit, Timestamp
 } from 'firebase/firestore';
 
 let env;
@@ -36,8 +37,17 @@ beforeEach(async () => {
     await setDoc(doc(db, 'branches', 'b1'), { name: 'Ebenezer' });
     await setDoc(doc(db, 'branches', 'b2'), { name: 'Wesley' });
     await setDoc(doc(db, 'settings', 'customFields'), { fields: [] });
-    await setDoc(doc(db, 'announcements', 'a1'), { title: 'Hello', message: 'World', createdAt: '2026-01-01' });
-    await setDoc(doc(db, 'devotionals', 'd1'), { verse: 'v', date: '2026-01-01' });
+    const past = Timestamp.fromMillis(Date.now() - 86400000);
+    const future = Timestamp.fromMillis(Date.now() + 86400000);
+    await setDoc(doc(db, 'announcements', 'a1'), { title: 'Hello', message: 'World', createdAt: '2026-01-01', publishAt: past });
+    await setDoc(doc(db, 'announcements', 'aLater'), { title: 'Scheduled', publishAt: future });
+    await setDoc(doc(db, 'announcements', 'aDraft'), { title: 'Draft', publishAt: null });
+    await setDoc(doc(db, 'devotionals', 'd1'), { verse: 'v', date: '2026-01-01', publishAt: past });
+    await setDoc(doc(db, 'devotionals', 'dLater'), { verse: 'tomorrow', publishAt: future });
+    await setDoc(doc(db, 'dailyWords', '2026-01-01'), { text: 'Word', ref: 'Ps 1:1', publishAt: past });
+    await setDoc(doc(db, 'dailyWords', '2099-01-01'), { text: 'Future word', publishAt: future });
+    await setDoc(doc(db, 'smsPayments', 'pja1'), { status: 'pending' });
+    await setDoc(doc(db, 'smsSchedules', 's1'), { name: 'Christmas' });
     await setDoc(doc(db, 'notifications', 'n1'), { title: 'x' });
     await setDoc(doc(db, 'pinResetRequests', 'r1'), { memberId: 'alice', status: 'pending' });
     await setDoc(doc(db, 'users', 'super1'), { role: 'super_admin', email: 'boss@x.com' });
@@ -61,12 +71,46 @@ const branchAdmin = () => env.authenticatedContext('branch1', { email: 'branch@x
 const approvedOnly = db => query(collection(db, 'members'), where('approvalStatus', '==', 'approved'));
 
 // ---------- visitors ----------
+const live = (db, col) => query(collection(db, col), where('publishAt', '<=', Timestamp.fromMillis(Date.now() - 120000)), orderBy('publishAt', 'desc'), limit(20));
+
 test('visitors can read public content', async () => {
   const db = visitor();
-  await assertSucceeds(getDocs(collection(db, 'announcements')));
-  await assertSucceeds(getDocs(collection(db, 'devotionals')));
+  for (const col of ['announcements', 'devotionals', 'dailyWords']) {
+    const snap = await assertSucceeds(getDocs(live(db, col)));
+    assert.equal(snap.size, 1, col);
+  }
+  await assertSucceeds(getDoc(doc(db, 'announcements', 'a1')));
   await assertSucceeds(getDocs(collection(db, 'branches')));
   await assertSucceeds(getDoc(doc(db, 'settings', 'customFields')));
+});
+
+test('scheduled and draft content stays hidden until it goes live (admins see everything)', async () => {
+  for (const db of [visitor(), member('alice'), stranger()]) {
+    await assertFails(getDoc(doc(db, 'announcements', 'aLater')));
+    await assertFails(getDoc(doc(db, 'announcements', 'aDraft')));
+    await assertFails(getDoc(doc(db, 'devotionals', 'dLater')));
+    await assertFails(getDoc(doc(db, 'dailyWords', '2099-01-01')));
+    await assertFails(getDocs(collection(db, 'announcements')), 'unfiltered queries could reveal scheduled items');
+  }
+  for (const db of [superAdmin(), branchAdmin()]) {
+    assert.equal((await assertSucceeds(getDocs(collection(db, 'announcements')))).size, 3);
+    await assertSucceeds(getDoc(doc(db, 'dailyWords', '2099-01-01')));
+    await assertSucceeds(setDoc(doc(db, 'dailyWords', '2026-12-25'), { text: 'Unto us a child is born', ref: 'Isaiah 9:6', publishAt: Timestamp.fromDate(new Date('2026-12-25T00:00:00Z')) }));
+    await assertFails(setDoc(doc(db, 'dailyWords', 'christmas'), { text: 'x', publishAt: null }), 'ids are dates');
+    await assertFails(setDoc(doc(db, 'dailyWords', '2026-12-26'), { text: 'x', publishAt: 'tomorrow' }), 'publishAt must be a timestamp');
+    await assertFails(setDoc(doc(db, 'announcements', 'bad'), { title: 'x', publishAt: 'soon' }));
+    await assertSucceeds(deleteDoc(doc(db, 'dailyWords', '2026-12-25')));
+  }
+  await assertFails(setDoc(doc(member('alice'), 'dailyWords', '2026-12-25'), { text: 'x', publishAt: null }));
+});
+
+test('SMS top-ups and scheduled messages are server-only', async () => {
+  for (const db of [visitor(), member('alice'), superAdmin(), branchAdmin()]) {
+    await assertFails(getDoc(doc(db, 'smsPayments', 'pja1')));
+    await assertFails(setDoc(doc(db, 'smsPayments', 'pja2'), { status: 'success' }));
+    await assertFails(getDoc(doc(db, 'smsSchedules', 's1')));
+    await assertFails(setDoc(doc(db, 'smsSchedules', 's2'), { name: 'x' }));
+  }
 });
 
 test('visitors cannot see members or any private data', async () => {

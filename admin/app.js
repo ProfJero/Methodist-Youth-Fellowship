@@ -2,10 +2,15 @@ document.body.classList.add('loading');
 
 // Firebase Imports
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import { getFirestore, collection, addDoc, getDocs, query, where, orderBy, deleteDoc, doc, updateDoc, getDoc, setDoc, onSnapshot, writeBatch, limit, deleteField, connectFirestoreEmulator } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, memoryLocalCache, terminate, clearIndexedDbPersistence, collection, addDoc, getDocs, query, where, orderBy, deleteDoc, doc, updateDoc, getDoc, setDoc, onSnapshot, writeBatch, limit, deleteField, connectFirestoreEmulator } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, sendPasswordResetEmail, connectAuthEmulator } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { hashPin } from "./js/pin.js";
-import { smsPages, unknownPlaceholders, renderSms, SMS_FIELDS, MAX_SMS_LENGTH, MAX_TEMPLATE_LENGTH, validateTemplate } from "./js/sms.js";
+import { smsPages, unknownPlaceholders, renderSms, SMS_FIELDS, MAX_SMS_LENGTH, MAX_TEMPLATE_LENGTH, validateTemplate, parseNumberList, MAX_CUSTOM_NUMBERS } from "./js/sms.js";
+import { REPEATS, REPEAT_LABELS, upcomingOccurrences } from "./js/schedule.js";
+import {
+    initContent, startAnnouncements, startDevotionals, startDailyWords, renderAnnouncementsPage, renderDevotionalsPage, renderWordsPage,
+    announcements, devotionals, dailyWords, settleWrite
+} from "./js/content.js";
 
 // Firebase Config
 const firebaseConfig = {
@@ -18,8 +23,25 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
-const db = getFirestore(app);
+// Offline support: data already loaded stays available on this device without internet, and
+// changes made offline are saved locally and synced automatically when the connection returns.
+let db;
+try {
+    db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+} catch (e) {
+    console.warn('Offline cache unavailable, using memory only:', e.message);
+    db = initializeFirestore(app, { localCache: memoryLocalCache() });
+}
 const auth = getAuth(app);
+
+initContent({
+    db,
+    showToast: (...a) => showToast(...a),
+    escapeHtml: v => escapeHtml(v),
+    uploadToCloudinary: (...a) => uploadToCloudinary(...a),
+    user: () => currentUserData,
+    activeTab: () => activeTab
+});
 
 // Automated tests point the portal at the local Firebase emulators (never set in production).
 if (window.__MYF_EMULATORS__) {
@@ -38,10 +60,6 @@ let activeTab = 'members';
 let notifications = [];
 let unsubscribeMembers = null;
 let unsubscribeNotifications = null;
-let announcements = [];
-let devotionals = [];
-let unsubscribeAnnouncements = null;
-let unsubscribeDevotionals = null;
 let pinResetRequests = [];
 let unsubscribePinResetRequests = null;
 
@@ -463,405 +481,6 @@ function renderNotificationPanel() {
             }
         });
     });
-}
-
-// ==================== ANNOUNCEMENTS MANAGEMENT ====================
-function setupAnnouncementsListener() {
-    if (unsubscribeAnnouncements) unsubscribeAnnouncements();
-    
-    try {
-        const announcementsRef = collection(db, "announcements");
-        const q = query(announcementsRef, orderBy("createdAt", "desc"));
-        
-        unsubscribeAnnouncements = onSnapshot(q, (snapshot) => {
-            announcements = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-            if (activeTab === 'announcements') {
-                renderAnnouncementsPage();
-            }
-        }, (error) => {
-            console.error("Announcements listener error:", error);
-            loadAnnouncementsOnce();
-        });
-    } catch (error) {
-        console.error("Failed to setup announcements listener:", error);
-        loadAnnouncementsOnce();
-    }
-}
-
-async function loadAnnouncementsOnce() {
-    try {
-        const announcementsRef = collection(db, "announcements");
-        const q = query(announcementsRef, orderBy("createdAt", "desc"));
-        const snapshot = await getDocs(q);
-        announcements = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-        if (activeTab === 'announcements') {
-            renderAnnouncementsPage();
-        }
-    } catch (error) {
-        console.error("Error loading announcements:", error);
-        announcements = [];
-    }
-}
-
-function renderAnnouncementsPage() {
-    const container = document.getElementById('tabContent');
-    if (!container) return;
-    
-    container.innerHTML = `
-        <div class="action-bar">
-            <button id="addAnnouncementBtn" class="btn-gold"><i class="fas fa-plus"></i> New Announcement</button>
-        </div>
-        <div class="table-container">
-            <div class="table-responsive">
-                <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th>Title</th>
-                            <th>Message</th>
-                            <th>Status</th>
-                            <th>Date</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${announcements.length === 0 ? `
-                            <tr><td colspan="5"><div class="empty-state"><i class="fas fa-bullhorn"></i><p>No announcements yet. Create your first announcement!</p></div></td></tr>
-                        ` : ''}
-                        ${announcements.map(a => `
-                            <tr>
-                                <td><strong>${escapeHtml(a.title || 'Untitled')}</strong></td>
-                                <td>${escapeHtml((a.message || a.content || '').substring(0, 100))}${(a.message || a.content || '').length > 100 ? '...' : ''}</td>
-                                <td>${a.urgent ? '<span class="status-badge status-pending" style="background:#ffebee;color:#c62828;">URGENT</span>' : '<span class="status-badge status-regular">Normal</span>'}</td>
-                                <td>${a.createdAt ? new Date(a.createdAt).toLocaleDateString() : '—'}</td>
-                                <td class="action-buttons-cell">
-                                    <button class="action-btn edit-announcement" data-id="${a.id}" title="Edit"><i class="fas fa-edit"></i></button>
-                                    <button class="action-btn delete-announcement" data-id="${a.id}" title="Delete"><i class="fas fa-trash"></i></button>
-                                </td>
-                            </tr>
-                        `).join('')}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    `;
-    
-    document.getElementById('addAnnouncementBtn')?.addEventListener('click', () => openAnnouncementModal());
-    document.querySelectorAll('.edit-announcement').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const announcement = announcements.find(a => a.id === btn.dataset.id);
-            if (announcement) openAnnouncementModal(announcement);
-        });
-    });
-    document.querySelectorAll('.delete-announcement').forEach(btn => {
-        btn.addEventListener('click', async () => {
-            if (confirm("Delete this announcement?")) {
-                try {
-                    await deleteDoc(doc(db, "announcements", btn.dataset.id));
-                    showToast("Announcement deleted successfully");
-                } catch (error) {
-                    showToast("Error deleting announcement: " + error.message, 'error');
-                }
-            }
-        });
-    });
-}
-
-function openAnnouncementModal(announcement = null) {
-    const modal = document.createElement('div');
-    modal.className = 'modal-overlay';
-    modal.innerHTML = `
-        <div class="modal-container">
-            <div class="modal-header">
-                <h3><i class="fas ${announcement ? 'fa-edit' : 'fa-bullhorn'}"></i> ${announcement ? 'Edit Announcement' : 'Create New Announcement'}</h3>
-                <button class="modal-close">&times;</button>
-            </div>
-            <form id="announcementForm">
-                <div class="modal-body">
-                    <input type="hidden" id="announcementId" value="${announcement?.id || ''}">
-                    
-                    <div class="form-group">
-                        <label><i class="fas fa-heading"></i> Title *</label>
-                        <input type="text" id="announcementTitle" value="${escapeHtml(announcement?.title || '')}" required placeholder="Enter announcement title">
-                    </div>
-                    
-                    <div class="form-group">
-                        <label><i class="fas fa-align-left"></i> Message *</label>
-                        <textarea id="announcementMessage" rows="5" required placeholder="Write your announcement message here...">${escapeHtml(announcement?.message || announcement?.content || '')}</textarea>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label><i class="fas fa-image"></i> Image (optional)</label>
-                        <div id="announcementImagePreview">${announcement?.imageUrl && /^https:\/\/res\.cloudinary\.com\//.test(announcement.imageUrl) ? `<img src="${escapeHtml(announcement.imageUrl)}" alt="" style="max-width:100%;max-height:180px;border-radius:10px;margin-bottom:.5rem">` : ''}</div>
-                        <input type="file" id="announcementImage" accept="image/*">
-                        ${announcement?.imageUrl ? '<label style="display:flex;gap:.4rem;align-items:center;margin-top:.4rem;font-weight:400"><input type="checkbox" id="announcementRemoveImage"> Remove current image</label>' : ''}
-                        <small style="color:#6f6c8a">Stored on Cloudinary. Large photos are resized automatically.</small>
-                    </div>
-                    
-                    <div class="checkbox-group">
-                        <input type="checkbox" id="announcementUrgent" ${announcement?.urgent ? 'checked' : ''}>
-                        <label><i class="fas fa-exclamation-triangle"></i> Mark as URGENT</label>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label><i class="fas fa-user-edit"></i> Author</label>
-                        <input type="text" id="announcementAuthor" value="${escapeHtml(announcement?.author || currentUserData?.name || currentUserData?.fullName || currentUserData?.email || 'Admin')}" placeholder="Author name">
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn-secondary modal-close-btn">Cancel</button>
-                    <button type="submit" class="btn-gold"><i class="fas fa-save"></i> ${announcement ? 'Update' : 'Publish'}</button>
-                </div>
-            </form>
-        </div>
-    `;
-    document.body.appendChild(modal);
-    
-    document.getElementById('announcementForm').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const submitBtn = e.target.querySelector('[type="submit"]');
-        const originalText = submitBtn.innerHTML;
-        submitBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Saving...';
-        submitBtn.disabled = true;
-        
-        const id = document.getElementById('announcementId').value;
-        const data = {
-            title: document.getElementById('announcementTitle').value.trim(),
-            message: document.getElementById('announcementMessage').value.trim(),
-            content: document.getElementById('announcementMessage').value.trim(),
-            urgent: document.getElementById('announcementUrgent').checked,
-            author: document.getElementById('announcementAuthor').value.trim() || currentUserData?.name || currentUserData?.fullName || currentUserData?.email || 'Admin',
-            updatedAt: new Date().toISOString()
-        };
-        
-        try {
-            const imageFile = document.getElementById('announcementImage')?.files?.[0];
-            if (imageFile) {
-                submitBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Uploading image...';
-                data.imageUrl = await uploadToCloudinary(imageFile, 'announcements');
-            } else if (document.getElementById('announcementRemoveImage')?.checked) {
-                data.imageUrl = '';
-            }
-            if (!id) {
-                data.createdAt = new Date().toISOString();
-                await addDoc(collection(db, "announcements"), data);
-                showToast("📢 Announcement published successfully!", 'success');
-            } else {
-                await updateDoc(doc(db, "announcements", id), data);
-                showToast("📝 Announcement updated successfully!", 'success');
-            }
-            modal.remove();
-        } catch (error) {
-            showToast("Error: " + error.message, 'error');
-            submitBtn.innerHTML = originalText;
-            submitBtn.disabled = false;
-        }
-    });
-    
-    modal.querySelectorAll('.modal-close, .modal-close-btn').forEach(btn => btn.addEventListener('click', () => modal.remove()));
-}
-
-// ==================== DEVOTIONALS MANAGEMENT ====================
-function setupDevotionalsListener() {
-    if (unsubscribeDevotionals) unsubscribeDevotionals();
-    
-    try {
-        const devotionalsRef = collection(db, "devotionals");
-        const q = query(devotionalsRef, orderBy("date", "desc"));
-        
-        unsubscribeDevotionals = onSnapshot(q, (snapshot) => {
-            devotionals = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-            if (activeTab === 'devotionals') {
-                renderDevotionalsPage();
-            }
-        }, (error) => {
-            console.error("Devotionals listener error:", error);
-            loadDevotionalsOnce();
-        });
-    } catch (error) {
-        console.error("Failed to setup devotionals listener:", error);
-        loadDevotionalsOnce();
-    }
-}
-
-async function loadDevotionalsOnce() {
-    try {
-        const devotionalsRef = collection(db, "devotionals");
-        const q = query(devotionalsRef, orderBy("date", "desc"));
-        const snapshot = await getDocs(q);
-        devotionals = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-        if (activeTab === 'devotionals') {
-            renderDevotionalsPage();
-        }
-    } catch (error) {
-        console.error("Error loading devotionals:", error);
-        devotionals = [];
-    }
-}
-
-function renderDevotionalsPage() {
-    const container = document.getElementById('tabContent');
-    if (!container) return;
-    
-    container.innerHTML = `
-        <div class="action-bar">
-            <button id="addDevotionalBtn" class="btn-gold"><i class="fas fa-plus"></i> New Devotional</button>
-        </div>
-        <div class="table-container">
-            <div class="table-responsive">
-                <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th>Date</th>
-                            <th>Verse</th>
-                            <th>Reference</th>
-                            <th>Status</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${devotionals.length === 0 ? `
-                            <tr><td colspan="5"><div class="empty-state"><i class="fas fa-bible"></i><p>No devotionals yet. Create your first devotional!</p></div></td></tr>
-                        ` : ''}
-                        ${devotionals.map(d => `
-                            <tr>
-                                <td>${d.date ? new Date(d.date).toLocaleDateString() : '—'}</td>
-                                <td><em>${escapeHtml((d.verse || '').substring(0, 60))}${(d.verse || '').length > 60 ? '...' : ''}</em></td>
-                                <td><strong>${escapeHtml(d.verseRef || '—')}</strong></td>
-                                <td><span class="status-badge status-regular">${d.published !== false ? 'Published' : 'Draft'}</span></td>
-                                <td class="action-buttons-cell">
-                                    <button class="action-btn edit-devotional" data-id="${d.id}" title="Edit"><i class="fas fa-edit"></i></button>
-                                    <button class="action-btn delete-devotional" data-id="${d.id}" title="Delete"><i class="fas fa-trash"></i></button>
-                                </td>
-                            </tr>
-                        `).join('')}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    `;
-    
-    document.getElementById('addDevotionalBtn')?.addEventListener('click', () => openDevotionalModal());
-    document.querySelectorAll('.edit-devotional').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const devotional = devotionals.find(d => d.id === btn.dataset.id);
-            if (devotional) openDevotionalModal(devotional);
-        });
-    });
-    document.querySelectorAll('.delete-devotional').forEach(btn => {
-        btn.addEventListener('click', async () => {
-            if (confirm("Delete this devotional?")) {
-                try {
-                    await deleteDoc(doc(db, "devotionals", btn.dataset.id));
-                    showToast("Devotional deleted successfully");
-                } catch (error) {
-                    showToast("Error deleting devotional: " + error.message, 'error');
-                }
-            }
-        });
-    });
-}
-
-function openDevotionalModal(devotional = null) {
-    const modal = document.createElement('div');
-    modal.className = 'modal-overlay';
-    modal.innerHTML = `
-        <div class="modal-container">
-            <div class="modal-header">
-                <h3><i class="fas ${devotional ? 'fa-edit' : 'fa-bible'}"></i> ${devotional ? 'Edit Devotional' : 'Create New Devotional'}</h3>
-                <button class="modal-close">&times;</button>
-            </div>
-            <form id="devotionalForm">
-                <div class="modal-body">
-                    <input type="hidden" id="devotionalId" value="${devotional?.id || ''}">
-                    
-                    <div class="form-group">
-                        <label><i class="fas fa-calendar-alt"></i> Date *</label>
-                        <input type="date" id="devotionalDate" value="${devotional?.date ? new Date(devotional.date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]}" required>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label><i class="fas fa-quote-left"></i> Bible Verse *</label>
-                        <textarea id="devotionalVerse" rows="2" required placeholder="Enter the Bible verse">${escapeHtml(devotional?.verse || '')}</textarea>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label><i class="fas fa-book"></i> Verse Reference *</label>
-                        <input type="text" id="devotionalRef" value="${escapeHtml(devotional?.verseRef || '')}" required placeholder="e.g., Colossians 3:15">
-                    </div>
-                    
-                    <div class="form-group">
-                        <label><i class="fas fa-pen-fancy"></i> Message (Part 1) *</label>
-                        <textarea id="devotionalMessage" rows="3" required placeholder="Enter the main devotional message">${escapeHtml(devotional?.message || '')}</textarea>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label><i class="fas fa-pen-fancy"></i> Message (Part 2) <span style="color:var(--text-light);font-weight:400;font-size:0.7rem;">(optional)</span></label>
-                        <textarea id="devotionalMessage2" rows="2" placeholder="Additional message (optional)">${escapeHtml(devotional?.message2 || '')}</textarea>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label><i class="fas fa-pen-fancy"></i> Message (Part 3) <span style="color:var(--text-light);font-weight:400;font-size:0.7rem;">(optional)</span></label>
-                        <textarea id="devotionalMessage3" rows="2" placeholder="Additional message (optional)">${escapeHtml(devotional?.message3 || '')}</textarea>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label><i class="fas fa-hands-praying"></i> Prayer *</label>
-                        <textarea id="devotionalPrayer" rows="3" required placeholder="Enter a prayer">${escapeHtml(devotional?.prayer || '')}</textarea>
-                    </div>
-                    
-                    <div class="checkbox-group">
-                        <input type="checkbox" id="devotionalPublished" ${devotional?.published !== false ? 'checked' : ''}>
-                        <label><i class="fas fa-globe"></i> Publish this devotional</label>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn-secondary modal-close-btn">Cancel</button>
-                    <button type="submit" class="btn-gold"><i class="fas fa-save"></i> ${devotional ? 'Update' : 'Save'}</button>
-                </div>
-            </form>
-        </div>
-    `;
-    document.body.appendChild(modal);
-    
-    document.getElementById('devotionalForm').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const submitBtn = e.target.querySelector('[type="submit"]');
-        const originalText = submitBtn.innerHTML;
-        submitBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Saving...';
-        submitBtn.disabled = true;
-        
-        const id = document.getElementById('devotionalId').value;
-        const dateValue = document.getElementById('devotionalDate').value;
-        const data = {
-            date: dateValue ? new Date(dateValue).toISOString() : new Date().toISOString(),
-            verse: document.getElementById('devotionalVerse').value.trim(),
-            verseRef: document.getElementById('devotionalRef').value.trim(),
-            message: document.getElementById('devotionalMessage').value.trim(),
-            message2: document.getElementById('devotionalMessage2').value.trim(),
-            message3: document.getElementById('devotionalMessage3').value.trim(),
-            prayer: document.getElementById('devotionalPrayer').value.trim(),
-            published: document.getElementById('devotionalPublished').checked,
-            updatedAt: new Date().toISOString()
-        };
-        
-        try {
-            if (!id) {
-                data.createdAt = new Date().toISOString();
-                await addDoc(collection(db, "devotionals"), data);
-                showToast("📖 Devotional saved successfully!", 'success');
-            } else {
-                await updateDoc(doc(db, "devotionals", id), data);
-                showToast("📝 Devotional updated successfully!", 'success');
-            }
-            modal.remove();
-        } catch (error) {
-            showToast("Error: " + error.message, 'error');
-            submitBtn.innerHTML = originalText;
-            submitBtn.disabled = false;
-        }
-    });
-    
-    modal.querySelectorAll('.modal-close, .modal-close-btn').forEach(btn => btn.addEventListener('click', () => modal.remove()));
 }
 
 // ==================== PIN RESET FUNCTION ====================
@@ -2375,13 +1994,14 @@ async function handleCSVImport(file) {
 }
 
 // ==================== BRANCHES TAB ====================
-async function renderBranchesTab() {
+async function renderBranchesTab(fromRefresh = false) {
     if (currentUserData?.role !== 'super_admin') {
         document.getElementById('tabContent').innerHTML = '<div class="empty-state"><i class="fas fa-lock"></i><p>Access restricted to Super Admin only</p></div>';
         return;
     }
     
-    await loadBranches();
+    // Branches were loaded at sign-in: draw now, refresh quietly.
+    if (!fromRefresh) refreshInBackground('branches', loadBranches, () => branchesList, renderBranchesTab);
     const container = document.getElementById('tabContent');
     
     container.innerHTML = `
@@ -2549,7 +2169,16 @@ async function resetAdminPassword(admin) {
     }
 }
 
-async function renderAdminsTab() {
+let adminsLoaded = false;
+/** Re-loads a list in the background and redraws the page only if something changed. */
+function refreshInBackground(tab, load, getList, redraw) {
+    const before = JSON.stringify(getList());
+    load().then(() => {
+        if (activeTab === tab && JSON.stringify(getList()) !== before && !document.querySelector('.modal-overlay')) redraw(true);
+    });
+}
+
+async function renderAdminsTab(fromRefresh = false) {
     // Check if user is super admin
     if (!currentUserData || currentUserData.role !== 'super_admin') {
         document.getElementById('tabContent').innerHTML = `
@@ -2569,7 +2198,9 @@ async function renderAdminsTab() {
         return;
     }
     
-    await loadAdmins();
+    if (!adminsLoaded) { await loadAdmins(); adminsLoaded = true; }
+    else if (!fromRefresh) refreshInBackground('admins', loadAdmins, () => adminsList, renderAdminsTab);
+    if (activeTab !== 'admins') return;
     const container = document.getElementById('tabContent');
     
     container.innerHTML = `
@@ -2816,14 +2447,14 @@ async function loadCurrentUserData(uid) {
         }
         
         // Load data
-        await loadBranches();
-        await loadCustomFields();
+        await Promise.all([loadBranches(), loadCustomFields()]);
         
         // Setup listeners
         setupMembersListener();
         setupNotificationsListener();
-        setupAnnouncementsListener();
-        setupDevotionalsListener();
+        startAnnouncements();
+        startDevotionals();
+        startDailyWords();
         setupPinResetRequestsListener();
         
         // Load initial tab (the one open before a refresh, if any)
@@ -2850,9 +2481,11 @@ async function loadTabContent() {
     } else if (activeTab === 'admins') {
         await renderAdminsTab();
     } else if (activeTab === 'announcements') {
-        renderAnnouncementsPage();
+        renderAnnouncementsPage(document.getElementById('tabContent'));
     } else if (activeTab === 'devotionals') {
-        renderDevotionalsPage();
+        renderDevotionalsPage(document.getElementById('tabContent'));
+    } else if (activeTab === 'words') {
+        renderWordsPage(document.getElementById('tabContent'));
     } else if (activeTab === 'pinresetrequests') {
         renderPinResetRequestsPage();
     } else if (activeTab === 'settings') {
@@ -2952,6 +2585,7 @@ async function initApp() {
             document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
             el.classList.add('active');
             if (window.innerWidth < 768) document.getElementById('sidebar').classList.remove('open');
+            window.scrollTo({ top: 0 });
             loadTabContent();
         });
     });
@@ -2981,10 +2615,12 @@ async function initApp() {
         }
     });
     
- document.getElementById('logoutBtn')?.addEventListener('click', async () => { 
+    document.getElementById('logoutBtn')?.addEventListener('click', async () => {
         rememberTab('members');
-        await signOut(auth); 
-        window.location.reload(); 
+        await signOut(auth);
+        // Remove the offline copy of member data from this device.
+        try { await terminate(db); await clearIndexedDbPersistence(db); } catch (e) { console.warn('Could not clear offline data', e); }
+        window.location.reload();
     });
 }
 
@@ -3045,14 +2681,23 @@ async function adminApi(path, body, method = 'POST') {
     return data;
 }
 
+let smsStatusAt = 0;
+let smsStatusLoading = null;
+/** SMS status (balance, Sender IDs). Re-used for a minute so pages open instantly. */
 async function loadSmsStatus(force = false) {
-    if (smsStatus && !force) return smsStatus;
-    try {
-        smsStatus = await adminApi('admin/sms/status', null, 'GET');
-    } catch (e) {
-        smsStatus = { configured: false, error: e.message };
-    }
-    return smsStatus;
+    if (smsStatus && !force && Date.now() - smsStatusAt < 60000) return smsStatus;
+    if (smsStatusLoading) return smsStatusLoading;
+    smsStatusLoading = (async () => {
+        try {
+            smsStatus = await adminApi('admin/sms/status', null, 'GET');
+            smsStatusAt = Date.now();
+        } catch (e) {
+            // Keep the last good status when offline; otherwise show why SMS is unavailable.
+            if (!smsStatus?.configured || e.status) smsStatus = { configured: false, error: e.message };
+        }
+        return smsStatus;
+    })().finally(() => { smsStatusLoading = null; });
+    return smsStatusLoading;
 }
 
 async function loadSmsHistory() {
@@ -3075,10 +2720,10 @@ function maskPhone(p) {
     return s.length >= 7 ? `${s.slice(0, 3)}****${s.slice(-3)}` : s;
 }
 
-function smsStatusBadge(status) {
-    const map = { completed: ['#e8f5e9', '#2e7d32'], partial: ['#fff8e1', '#b26a00'], failed: ['#ffebee', '#c62828'], scheduled: ['#e3f2fd', '#1565c0'] };
+function smsStatusBadge(status, label = status) {
+    const map = { completed: ['#e8f5e9', '#2e7d32'], partial: ['#fff8e1', '#b26a00'], failed: ['#ffebee', '#c62828'], scheduled: ['#e3f2fd', '#1565c0'], cancelled: ['#eceff1', '#546e7a'] };
     const [bg, fg] = map[status] || ['#f1f0f9', '#241a6b'];
-    return `<span class="status-badge" style="background:${bg};color:${fg};">${escapeHtml(status || 'sent')}</span>`;
+    return `<span class="status-badge" style="background:${bg};color:${fg};">${escapeHtml(label || 'sent')}</span>`;
 }
 
 function smsApprovedMembers() {
@@ -3087,20 +2732,24 @@ function smsApprovedMembers() {
 }
 
 const SMS_KIND_LABELS = {
-    bulk: 'Bulk message', memberRegistered: 'Registration', memberApproved: 'Approval', resetCode: 'PIN reset code',
+    bulk: 'Bulk message', scheduled: 'Scheduled message', memberRegistered: 'Registration', memberApproved: 'Approval', resetCode: 'PIN reset code',
     resetLimit: 'Reset limit reached', newPin: 'New PIN', adminWelcome: 'New admin', adminPassword: 'Admin password reset'
 };
 
+let smsSettingsCache = null;
 /** Automatic message templates. Everyone sees them; only the Super Admin can edit. */
 async function renderSmsTemplates(isSuper, status) {
     const card = document.getElementById('smsTemplatesCard');
     if (!card) return;
-    let settings;
-    try {
-        settings = await adminApi('admin/sms/settings', null, 'GET');
-    } catch (e) {
-        card.innerHTML = `<div class="sms-card sms-warn"><i class="fas fa-triangle-exclamation"></i><div>${escapeHtml(e.message)}</div></div>`;
-        return;
+    let settings = smsSettingsCache;
+    if (!settings) {
+        card.innerHTML = '<div class="loading-spinner"><i class="fas fa-spinner fa-pulse"></i></div>';
+        try {
+            settings = smsSettingsCache = await adminApi('admin/sms/settings', null, 'GET');
+        } catch (e) {
+            card.innerHTML = `<div class="sms-card sms-warn"><i class="fas fa-triangle-exclamation"></i><div>${escapeHtml(e.message)}</div></div>`;
+            return;
+        }
     }
     if (activeTab !== 'sms' || !document.body.contains(card)) return;
     const ro = isSuper ? '' : 'disabled';
@@ -3165,6 +2814,8 @@ async function renderSmsTemplates(isSuper, status) {
         btn.disabled = true;
         try {
             await adminApi('admin/sms/settings', { templates, defaultSenderId: document.getElementById('tplSender').value });
+            smsSettingsCache = null;
+            smsStatusAt = 0;
             showToast('✅ Automatic messages saved', 'success');
         } catch (err) {
             showToast(err.message, 'error');
@@ -3174,201 +2825,333 @@ async function renderSmsTemplates(isSuper, status) {
     });
 }
 
+// ---------- SMS page: Send · Scheduled · History · Buy SMS · Automatic ----------
+// Every section draws from what is already loaded and refreshes in the background, so switching
+// between pages (and back) is instant after the first visit.
+const SMS_VIEWS = [
+    ['send', 'fa-paper-plane', 'Send'],
+    ['scheduled', 'fa-calendar-days', 'Scheduled'],
+    ['history', 'fa-clock-rotate-left', 'History'],
+    ['buy', 'fa-cart-shopping', 'Buy SMS'],
+    ['automatic', 'fa-robot', 'Automatic']
+];
+let smsView = (() => { try { return localStorage.getItem('myfSmsView') || 'send'; } catch { return 'send'; } })();
+let smsHistoryAt = 0;
+let smsSchedules = null;
+let smsPricing = null;
+let smsPaymentsList = null;
+let smsPaymentReturn = false;
+let smsDraft = { message: '', numbers: '' };
+
+// Back from the payment page (ProfJero checkout → ?tab=sms&payment=return).
+(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('payment') === 'return') {
+        smsPaymentReturn = true;
+        smsView = 'buy';
+        try { localStorage.setItem('myfAdminTab', 'sms'); localStorage.setItem('myfSmsView', 'buy'); } catch { /* private mode */ }
+        history.replaceState(null, '', location.pathname);
+    }
+})();
+
+function setSmsView(v) {
+    smsView = v;
+    try { localStorage.setItem('myfSmsView', v); } catch { /* private mode */ }
+    document.querySelectorAll('#smsTabs [data-view]').forEach(b => {
+        b.classList.toggle('active', b.dataset.view === v);
+        b.setAttribute('aria-selected', String(b.dataset.view === v));
+    });
+    drawSmsView();
+}
+
+function smsStatsHtml(status) {
+    if (!status) return `<div class="sms-stats"><div class="sms-stat skeleton"></div><div class="sms-stat skeleton"></div><div class="sms-stat skeleton"></div></div>`;
+    if (!status.configured) return `
+        <div class="sms-card sms-warn">
+            <i class="fas fa-triangle-exclamation"></i>
+            <div><strong>SMS is not available right now.</strong>
+            <p>${status.error ? escapeHtml(status.error) : 'Add <code>PROFJERO_SMS_API_KEY</code> to the Cloudflare Pages project settings, then redeploy.'}</p></div>
+        </div>`;
+    return `
+        <div class="sms-stats">
+            <div class="sms-stat ${status.lowBalance ? 'low' : ''}"><span class="sms-stat-label">Units available</span>
+                <span class="sms-stat-value" id="smsBalance">${status.availableUnits == null ? '—' : Number(status.availableUnits).toLocaleString()}</span>
+                ${status.lowBalance ? '<span class="sms-stat-note">Low balance</span>' : ''}
+                ${status.balanceError ? `<span class="sms-stat-note">${escapeHtml(status.balanceError)}</span>` : ''}
+                <button type="button" class="btn-mini primary sms-buy-link" data-goto="buy"><i class="fas fa-cart-shopping"></i> Buy SMS</button></div>
+            <div class="sms-stat"><span class="sms-stat-label">Approved Sender IDs</span><span class="sms-stat-value">${(status.senderIds || []).length}</span>
+                <span class="sms-stat-sub">${escapeHtml((status.senderIds || []).join(', ') || 'None yet — request one in ProfJero')}</span></div>
+            <div class="sms-stat"><span class="sms-stat-label">Approved members</span><span class="sms-stat-value">${smsApprovedMembers().length}</span>
+                <span class="sms-stat-sub">You can also text any other number.</span></div>
+        </div>`;
+}
+
 async function renderSmsPage() {
     const container = document.getElementById('tabContent');
     if (!container) return;
-    container.innerHTML = `<div class="loading-spinner"><i class="fas fa-spinner fa-pulse"></i><p>Loading SMS…</p></div>`;
-    const [status] = await Promise.all([loadSmsStatus(true), loadSmsHistory()]);
-    if (activeTab !== 'sms') return;
+    if (!SMS_VIEWS.some(([v]) => v === smsView)) smsView = 'send';
+    container.innerHTML = `
+        <div id="smsStatsBox">${smsStatsHtml(smsStatus)}</div>
+        <div class="sms-tabs" id="smsTabs" role="tablist" aria-label="SMS sections">
+            ${SMS_VIEWS.map(([v, icon, label]) => `<button type="button" role="tab" data-view="${v}" class="${v === smsView ? 'active' : ''}" aria-selected="${v === smsView}"><i class="fas ${icon}"></i> ${label}</button>`).join('')}
+        </div>
+        <div id="smsViewBox" role="tabpanel"></div>`;
+    container.querySelector('#smsTabs').addEventListener('click', e => {
+        const b = e.target.closest('[data-view]');
+        if (b) setSmsView(b.dataset.view);
+    });
+    container.querySelector('#smsStatsBox').addEventListener('click', e => {
+        if (e.target.closest('[data-goto="buy"]')) setSmsView('buy');
+    });
+    drawSmsView();
+    const before = smsStatus;
+    const status = await loadSmsStatus();
+    if (activeTab !== 'sms' || status === before) return;
+    document.getElementById('smsStatsBox').innerHTML = smsStatsHtml(status);
+    if (!before) drawSmsView(); // first visit: the sections were waiting for the status
+}
+
+function smsNeedsStatus(box) {
+    if (smsStatus) {
+        if (smsStatus.configured) return false;
+        box.innerHTML = '';
+        return true;
+    }
+    box.innerHTML = navigator.onLine
+        ? '<div class="loading-spinner"><i class="fas fa-spinner fa-pulse"></i><p>Loading SMS…</p></div>'
+        : '<div class="empty-state"><i class="fas fa-wifi"></i><h3>You are offline</h3><p>Sending SMS and buying units need an internet connection.</p></div>';
+    return true;
+}
+
+function drawSmsView() {
+    const box = document.getElementById('smsViewBox');
+    if (!box) return;
+    if (smsView === 'history') return drawSmsHistory(box);
+    if (smsNeedsStatus(box)) return;
+    if (smsView === 'send') return drawSmsSend(box, smsStatus);
+    if (smsView === 'scheduled') return drawSmsSchedules(box, smsStatus);
+    if (smsView === 'buy') return drawSmsBuy(box, smsStatus);
+    if (smsView === 'automatic') {
+        box.innerHTML = '<div id="smsTemplatesCard"></div>';
+        return renderSmsTemplates(currentUserData?.role === 'super_admin', smsStatus);
+    }
+}
+
+function senderOptions(status, selected) {
+    const ids = status.senderIds || [];
+    return ids.map(id => `<option value="${escapeHtml(id)}" ${id === (selected || status.defaultSenderId) ? 'selected' : ''}>${escapeHtml(id)}</option>`).join('')
+        || '<option value="">No approved Sender ID</option>';
+}
+
+// ----- audience picker (shared by "Send" and the schedule form) -----
+function audienceHtml(p, initial = {}) {
     const isSuper = currentUserData?.role === 'super_admin';
     const myBranch = branchesList.find(b => b.id === currentUserData?.branchId);
-    const approved = smsApprovedMembers();
-
-    const statusCard = !status.configured ? `
-        <div class="sms-card sms-warn">
-            <i class="fas fa-triangle-exclamation"></i>
-            <div><strong>SMS is not set up yet.</strong>
-            <p>${status.error ? escapeHtml(status.error) : 'Add <code>PROFJERO_SMS_API_KEY</code> and <code>PROFJERO_SMS_SENDER_ID</code> to the Cloudflare Pages project settings, then redeploy.'}</p></div>
-        </div>` : `
-        <div class="sms-stats">
-            <div class="sms-stat"><span class="sms-stat-label">Approved Sender IDs</span><span class="sms-stat-value">${(status.senderIds || []).length}</span>
-                <span class="sms-stat-sub">${escapeHtml((status.senderIds || []).join(', ') || 'None yet — request one in ProfJero')}</span></div>
-            <div class="sms-stat ${status.lowBalance ? 'low' : ''}"><span class="sms-stat-label">Units available</span>
-                <span class="sms-stat-value" id="smsBalance">${status.availableUnits == null ? '—' : Number(status.availableUnits).toLocaleString()}</span>
-                ${status.lowBalance ? '<span class="sms-stat-note">Low balance — top up in your ProfJero dashboard</span>' : ''}
-                ${status.balanceError ? `<span class="sms-stat-note">${escapeHtml(status.balanceError)}</span>` : ''}</div>
-            <div class="sms-stat"><span class="sms-stat-label">Approved members</span><span class="sms-stat-value">${approved.length}</span></div>
-        </div>`;
-
-    container.innerHTML = `
-        ${statusCard}
-        <div class="sms-layout">
-            <form id="smsForm" class="sms-card" novalidate>
-                <h3><i class="fas fa-paper-plane"></i> New message</h3>
-                <div class="form-group">
-                    <label for="smsSender">Send as (Sender ID)</label>
-                    <select id="smsSender">${(status.senderIds || []).map(id => `<option value="${escapeHtml(id)}" ${id === status.defaultSenderId ? 'selected' : ''}>${escapeHtml(id)}</option>`).join('') || '<option value="">No approved Sender ID</option>'}</select>
-                </div>
-                <div class="form-group">
-                    <label for="smsAudience">Send to</label>
-                    <select id="smsAudience">
-                        <option value="all">${isSuper ? 'All approved members' : `All approved members of ${escapeHtml(myBranch?.name || 'my branch')}`}</option>
-                        ${isSuper ? '<option value="branch">Approved members of one branch</option>' : ''}
-                        <option value="members">Selected members…</option>
-                    </select>
-                </div>
-                <div class="form-group" id="smsBranchGroup" hidden>
-                    <label for="smsBranch">Branch</label>
-                    <select id="smsBranch">${branchesList.map(b => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join('')}</select>
-                </div>
-                <div class="form-group" id="smsTypeGroup">
-                    <label for="smsType">Membership type</label>
-                    <select id="smsType"><option value="">Any</option><option value="regular">Regular</option><option value="distant">Distant</option></select>
-                </div>
-                <div class="form-group" id="smsPickGroup" hidden>
-                    <label for="smsPickSearch">Members <span id="smsPickCount" class="sms-muted"></span></label>
-                    <input id="smsPickSearch" type="search" placeholder="Search by name or phone">
-                    <div id="smsPickList" class="sms-pick-list"></div>
-                </div>
-                <div class="form-group">
-                    <label for="smsMessage">Message</label>
-                    <div class="sms-fields">Insert:
-                        ${SMS_FIELDS.map(f => `<button type="button" class="sms-chip" data-field="${f}">{${f}}</button>`).join('')}
-                    </div>
-                    <textarea id="smsMessage" rows="6" maxlength="${MAX_SMS_LENGTH}" placeholder="Hello {first_name}, youth rally this Saturday at 4pm. God bless!"></textarea>
-                    <div class="sms-meta"><span id="smsCounter">0 characters · 0 SMS pages</span><span id="smsUnicode"></span></div>
-                </div>
-                <div class="sms-preview" id="smsPreview" hidden><span class="sms-muted">Preview</span><p></p></div>
-                <div class="checkbox-group">
-                    <input type="checkbox" id="smsScheduleToggle"><label for="smsScheduleToggle">Schedule for later</label>
-                </div>
-                <div class="form-group" id="smsScheduleGroup" hidden>
-                    <label for="smsScheduleAt">Send at</label>
-                    <input type="datetime-local" id="smsScheduleAt">
-                </div>
-                <div id="smsEstimate" class="sms-estimate" hidden></div>
-                <div class="sms-actions">
-                    <button type="button" id="smsEstimateBtn" class="btn-outline" ${status.configured ? '' : 'disabled'}><i class="fas fa-calculator"></i> Check cost</button>
-                    <button type="submit" id="smsSendBtn" class="btn-gold" ${status.configured && (status.senderIds || []).length ? '' : 'disabled'}><i class="fas fa-paper-plane"></i> Send</button>
-                </div>
-            </form>
-            <div class="sms-card">
-                <h3><i class="fas fa-clock-rotate-left"></i> Recent messages</h3>
-                <div class="table-responsive">
-                    <table class="data-table sms-history">
-                        <thead><tr><th>Message</th><th>To</th><th>Status</th><th>Date</th><th></th></tr></thead>
-                        <tbody>
-                        ${smsHistory.length === 0 ? `<tr><td colspan="5"><div class="empty-state"><i class="fas fa-comment-sms"></i><p>No messages sent yet.</p></div></td></tr>` : ''}
-                        ${smsHistory.map(h => `
-                            <tr>
-                                <td class="sms-history-msg"><span class="sms-kind">${escapeHtml(SMS_KIND_LABELS[h.kind] || 'Bulk message')}${h.senderId ? ` · ${escapeHtml(h.senderId)}` : ''}</span>${escapeHtml(h.message || '')}</td>
-                                <td>${escapeHtml(h.audience || '')}<br><small class="sms-muted">${Number(h.recipients || 0)} recipient${h.recipients === 1 ? '' : 's'}${h.deliveredCount ? ` · ${Number(h.deliveredCount)} delivered` : ''}${h.failedCount ? ` · ${Number(h.failedCount)} failed` : ''}</small></td>
-                                <td>${smsStatusBadge(h.scheduled ? 'scheduled' : h.status)}</td>
-                                <td><small>${h.scheduleAt ? `Scheduled for<br>${escapeHtml(new Date(h.scheduleAt).toLocaleString())}` : escapeHtml(h.createdAt ? new Date(h.createdAt).toLocaleString() : '—')}</small><br><small class="sms-muted">${escapeHtml(h.sentBy || '')}</small></td>
-                                <td>${h.providerBatchId ? `<button class="action-btn sms-refresh" data-id="${escapeHtml(h.id)}" title="Refresh delivery status"><i class="fas fa-rotate"></i></button>` : ''}</td>
-                            </tr>`).join('')}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+    const t = initial.type || 'all';
+    const numbersText = (initial.numbers || []).map(n => (n.name ? `${n.phone}, ${n.name}` : n.phone)).join('\n');
+    return `
+        <div class="form-group">
+            <label for="${p}Audience">Send to</label>
+            <select id="${p}Audience">
+                <option value="all" ${t === 'all' ? 'selected' : ''}>${isSuper ? 'All approved members' : `All approved members of ${escapeHtml(myBranch?.name || 'my branch')}`}</option>
+                ${isSuper ? `<option value="branch" ${t === 'branch' ? 'selected' : ''}>Approved members of one branch</option>` : ''}
+                <option value="members" ${t === 'members' ? 'selected' : ''}>Selected members…</option>
+                <option value="numbers" ${t === 'numbers' ? 'selected' : ''}>Only phone numbers I type (non-members)</option>
+            </select>
         </div>
-        <div id="smsTemplatesCard"></div>`;
+        <div class="form-group" id="${p}BranchGroup" hidden>
+            <label for="${p}Branch">Branch</label>
+            <select id="${p}Branch">${branchesList.map(b => `<option value="${escapeHtml(b.id)}" ${b.id === initial.branchId ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}</select>
+        </div>
+        <div class="form-group" id="${p}TypeGroup">
+            <label for="${p}Type">Membership type</label>
+            <select id="${p}Type"><option value="">Any</option><option value="regular" ${initial.memberType === 'regular' ? 'selected' : ''}>Regular</option><option value="distant" ${initial.memberType === 'distant' ? 'selected' : ''}>Distant</option></select>
+        </div>
+        <div class="form-group" id="${p}PickGroup" hidden>
+            <label for="${p}PickSearch">Members <span id="${p}PickCount" class="sms-muted"></span></label>
+            <input id="${p}PickSearch" type="search" placeholder="Search by name or phone">
+            <div id="${p}PickList" class="sms-pick-list"></div>
+        </div>
+        <div class="form-group">
+            <label for="${p}Numbers"><span id="${p}NumbersLabel">Also send to other numbers (optional)</span> <span class="sms-muted" id="${p}NumbersCount"></span></label>
+            <textarea id="${p}Numbers" rows="3" placeholder="One number per line. Add a name after a comma if you like:&#10;0244123456, Kofi Mensah&#10;0201234567">${escapeHtml(numbersText)}</textarea>
+            <small class="sms-muted">Up to ${MAX_CUSTOM_NUMBERS.toLocaleString()} numbers. People you name are greeted by name; others as “Friend”.</small>
+            <div class="sms-num-error" id="${p}NumbersErr" role="alert"></div>
+        </div>`;
+}
 
-    renderSmsTemplates(isSuper, status);
-    const $ = id => document.getElementById(id);
-    const audienceSel = $('smsAudience');
-    const msgBox = $('smsMessage');
-    let requestId = crypto.randomUUID();
-    let lastEstimateKey = null;
-
-    const payload = () => {
-        const type = audienceSel.value;
-        const audience = { type };
-        if (type === 'branch') audience.branchId = $('smsBranch').value;
-        if (type === 'members') audience.memberIds = [...smsSelected];
-        else if ($('smsType').value) audience.memberType = $('smsType').value;
-        const body = { message: msgBox.value.trim(), audience, senderId: $('smsSender').value };
-        if ($('smsScheduleToggle').checked && $('smsScheduleAt').value) body.scheduleAt = new Date($('smsScheduleAt').value).toISOString();
-        return body;
-    };
-
-    const invalidate = () => { $('smsEstimate').hidden = true; lastEstimateKey = null; };
-
-    const renderPickList = () => {
-        const term = $('smsPickSearch').value.trim().toLowerCase();
+function bindAudience(root, p, initial = {}, onChange = () => {}) {
+    const $ = id => root.querySelector(`#${p}${id}`);
+    const selected = initial.selected || new Set(initial.memberIds || []);
+    const approved = smsApprovedMembers();
+    const sel = $('Audience');
+    const renderPick = () => {
+        const term = $('PickSearch').value.trim().toLowerCase();
         const list = approved.filter(m => !term || (m.fullName || '').toLowerCase().includes(term) || (m.contact || '').includes(term)).slice(0, 200);
-        $('smsPickList').innerHTML = list.length ? list.map(m => `
-            <label class="sms-pick"><input type="checkbox" value="${escapeHtml(m.id)}" ${smsSelected.has(m.id) ? 'checked' : ''}>
+        $('PickList').innerHTML = list.length ? list.map(m => `
+            <label class="sms-pick"><input type="checkbox" value="${escapeHtml(m.id)}" ${selected.has(m.id) ? 'checked' : ''}>
                 <span>${escapeHtml(m.fullName || 'Unnamed')}</span><small>${escapeHtml(m.contact || 'no phone')} · ${escapeHtml(m.branchName || '')}</small></label>`).join('')
             : '<p class="sms-muted" style="padding:.75rem">No approved members match.</p>';
-        $('smsPickCount').textContent = smsSelected.size ? `(${smsSelected.size} selected)` : '';
+        $('PickCount').textContent = selected.size ? `(${selected.size} selected)` : '';
     };
+    const parseNumbers = () => {
+        const r = parseNumberList($('Numbers').value);
+        $('NumbersCount').textContent = r.numbers.length ? `(${r.numbers.length} number${r.numbers.length === 1 ? '' : 's'})` : '';
+        $('NumbersErr').textContent = r.invalid.length ? `Not valid phone numbers: ${r.invalid.slice(0, 5).join(', ')}${r.invalid.length > 5 ? '…' : ''}` : '';
+        return r;
+    };
+    const layout = () => {
+        const t = sel.value;
+        $('BranchGroup').hidden = t !== 'branch';
+        $('PickGroup').hidden = t !== 'members';
+        $('TypeGroup').hidden = t === 'members' || t === 'numbers';
+        $('NumbersLabel').textContent = t === 'numbers' ? 'Phone numbers *' : 'Also send to other numbers (optional)';
+        if (t === 'members') renderPick();
+    };
+    sel.addEventListener('change', () => { layout(); onChange(); });
+    [$('Branch'), $('Type')].forEach(el => el.addEventListener('change', onChange));
+    $('PickSearch').addEventListener('input', renderPick);
+    $('PickList').addEventListener('change', e => {
+        if (e.target.type !== 'checkbox') return;
+        e.target.checked ? selected.add(e.target.value) : selected.delete(e.target.value);
+        $('PickCount').textContent = selected.size ? `(${selected.size} selected)` : '';
+        onChange();
+    });
+    $('Numbers').addEventListener('input', () => { parseNumbers(); onChange(); });
+    layout();
+    parseNumbers();
+    return {
+        selected,
+        /** The audience for the API, or null after telling the admin what is wrong. */
+        get() {
+            const type = sel.value;
+            const audience = { type };
+            if (type === 'branch') audience.branchId = $('Branch').value;
+            if (type === 'members') audience.memberIds = [...selected];
+            else if (type !== 'numbers' && $('Type').value) audience.memberType = $('Type').value;
+            const nums = parseNumbers();
+            if (nums.invalid.length) { showToast('Fix or remove the invalid phone numbers', 'warning'); $('Numbers').focus(); return null; }
+            if (nums.numbers.length > MAX_CUSTOM_NUMBERS) { showToast(`At most ${MAX_CUSTOM_NUMBERS.toLocaleString()} other numbers`, 'warning'); return null; }
+            audience.numbers = nums.numbers;
+            if (type === 'members' && !selected.size) { showToast('Select at least one member', 'warning'); return null; }
+            if (type === 'numbers' && !nums.numbers.length) { showToast('Type at least one phone number', 'warning'); $('Numbers').focus(); return null; }
+            return audience;
+        },
+        sample() {
+            const m = sel.value === 'numbers' ? null : approved[0];
+            const n = parseNumbers().numbers[0];
+            if (m) return { first_name: (m.fullName || 'Ama').split(' ')[0], name: m.fullName || 'Ama Mensah', branch: m.branchName || 'MYF' };
+            if (n) return { first_name: (n.name || 'Friend').split(' ')[0], name: n.name || 'Friend', branch: 'MYF' };
+            return { first_name: 'Ama', name: 'Ama Mensah', branch: 'MYF' };
+        },
+        draftNumbers: () => $('Numbers').value
+    };
+}
 
-    const updateCounter = () => {
-        const msg = msgBox.value;
-        const sample = approved[0] ? { first_name: (approved[0].fullName || 'Ama').split(' ')[0], name: approved[0].fullName || 'Ama Mensah', branch: approved[0].branchName || 'MYF' } : { first_name: 'Ama', name: 'Ama Mensah', branch: 'MYF' };
-        const rendered = renderSms(msg, sample);
+function bindMessageBox(root, box, counter, unicodeEl, preview, sample) {
+    const update = () => {
+        const msg = box.value;
+        const rendered = renderSms(msg, sample());
         const info = smsPages(rendered);
-        $('smsCounter').textContent = `${msg.length} / ${MAX_SMS_LENGTH} characters · about ${info.pages} SMS page${info.pages === 1 ? '' : 's'} per person`;
-        $('smsUnicode').textContent = info.unicode ? 'Contains emoji/special characters: 70 characters per page' : '';
+        counter.textContent = `${msg.length} / ${MAX_SMS_LENGTH} characters · about ${info.pages} SMS page${info.pages === 1 ? '' : 's'} per person`;
+        unicodeEl.textContent = info.unicode ? 'Contains emoji/special characters: 70 characters per page' : '';
         const unknown = unknownPlaceholders(msg);
-        const preview = $('smsPreview');
         preview.hidden = !msg.trim();
         preview.querySelector('p').textContent = unknown.length ? `Unknown field: ${unknown.map(f => `{${f}}`).join(', ')}` : rendered;
         preview.classList.toggle('bad', unknown.length > 0);
-        invalidate();
     };
-
-    audienceSel.addEventListener('change', () => {
-        $('smsBranchGroup').hidden = audienceSel.value !== 'branch';
-        $('smsPickGroup').hidden = audienceSel.value !== 'members';
-        $('smsTypeGroup').hidden = audienceSel.value === 'members';
-        if (audienceSel.value === 'members') renderPickList();
-        invalidate();
-    });
-    ['smsBranch', 'smsType', 'smsScheduleAt', 'smsSender'].forEach(id => $(id).addEventListener('change', invalidate));
-    $('smsScheduleToggle').addEventListener('change', e => { $('smsScheduleGroup').hidden = !e.target.checked; invalidate(); });
-    $('smsPickSearch').addEventListener('input', renderPickList);
-    $('smsPickList').addEventListener('change', e => {
-        if (e.target.type !== 'checkbox') return;
-        e.target.checked ? smsSelected.add(e.target.value) : smsSelected.delete(e.target.value);
-        $('smsPickCount').textContent = smsSelected.size ? `(${smsSelected.size} selected)` : '';
-        invalidate();
-    });
-    msgBox.addEventListener('input', updateCounter);
-    document.querySelectorAll('.sms-chip').forEach(chip => chip.addEventListener('click', () => {
+    root.querySelectorAll('.sms-chip[data-field]').forEach(chip => chip.addEventListener('click', () => {
         const token = `{${chip.dataset.field}}`;
-        const { selectionStart: a, selectionEnd: b, value } = msgBox;
-        msgBox.value = value.slice(0, a) + token + value.slice(b);
-        msgBox.focus();
-        msgBox.selectionStart = msgBox.selectionEnd = a + token.length;
-        updateCounter();
+        const { selectionStart: a, selectionEnd: b, value } = box;
+        box.value = value.slice(0, a) + token + value.slice(b);
+        box.focus();
+        box.selectionStart = box.selectionEnd = a + token.length;
+        box.dispatchEvent(new Event('input'));
     }));
+    box.addEventListener('input', update);
+    update();
+    return update;
+}
 
-    const validate = () => {
-        const body = payload();
-        if (!body.message) { showToast('Write a message first', 'warning'); msgBox.focus(); return null; }
-        if (unknownPlaceholders(body.message).length) { showToast(`You can only use ${SMS_FIELDS.map(f => `{${f}}`).join(', ')}`, 'warning'); return null; }
-        if (body.audience.type === 'members' && !body.audience.memberIds.length) { showToast('Select at least one member', 'warning'); return null; }
-        if ($('smsScheduleToggle').checked && !body.scheduleAt) { showToast('Choose when to send', 'warning'); return null; }
+function messageFieldHtml(id, value = '', placeholder = 'Hello {first_name}, youth rally this Saturday at 4pm. God bless!') {
+    return `
+        <div class="form-group">
+            <label for="${id}">Message</label>
+            <div class="sms-fields">Insert:
+                ${SMS_FIELDS.map(f => `<button type="button" class="sms-chip" data-field="${f}">{${f}}</button>`).join('')}
+            </div>
+            <textarea id="${id}" rows="6" maxlength="${MAX_SMS_LENGTH}" placeholder="${escapeHtml(placeholder)}">${escapeHtml(value)}</textarea>
+            <div class="sms-meta"><span id="${id}Counter"></span><span id="${id}Unicode"></span></div>
+        </div>
+        <div class="sms-preview" id="${id}Preview" hidden><span class="sms-muted">Preview</span><p></p></div>`;
+}
+
+function drawSmsSend(box, status) {
+    box.innerHTML = `
+        <form id="smsForm" class="sms-card sms-send" novalidate>
+            <h3><i class="fas fa-paper-plane"></i> New message</h3>
+            <div class="form-group">
+                <label for="smsSender">Send as (Sender ID)</label>
+                <select id="smsSender">${senderOptions(status)}</select>
+            </div>
+            ${audienceHtml('sms')}
+            ${messageFieldHtml('smsMessage', smsDraft.message)}
+            <div class="checkbox-group">
+                <input type="checkbox" id="smsScheduleToggle"><label for="smsScheduleToggle">Send later (once)</label>
+            </div>
+            <div class="form-group" id="smsScheduleGroup" hidden>
+                <label for="smsScheduleAt">Send at</label>
+                <input type="datetime-local" id="smsScheduleAt">
+                <small class="sms-muted">For messages that repeat (e.g. every Christmas), use <button type="button" class="link-btn" data-goto="scheduled">Scheduled</button>.</small>
+            </div>
+            <div id="smsEstimate" class="sms-estimate" hidden></div>
+            <div class="sms-actions">
+                <button type="button" id="smsEstimateBtn" class="btn-outline"><i class="fas fa-calculator"></i> Check cost</button>
+                <button type="submit" id="smsSendBtn" class="btn-gold" ${(status.senderIds || []).length ? '' : 'disabled'}><i class="fas fa-paper-plane"></i> Send</button>
+            </div>
+        </form>`;
+    const $ = id => document.getElementById(id);
+    let requestId = crypto.randomUUID();
+    const invalidate = () => { $('smsEstimate').hidden = true; };
+    const aud = bindAudience(box, 'sms', { selected: smsSelected }, invalidate);
+    if (smsDraft.numbers) { $('smsNumbers').value = smsDraft.numbers; $('smsNumbers').dispatchEvent(new Event('input')); }
+    const msgBox = $('smsMessage');
+    const updateCounter = bindMessageBox(box, msgBox, $('smsMessageCounter'), $('smsMessageUnicode'), $('smsMessagePreview'), () => aud.sample());
+    msgBox.addEventListener('input', () => { smsDraft.message = msgBox.value; invalidate(); });
+    $('smsNumbers').addEventListener('input', () => { smsDraft.numbers = $('smsNumbers').value; updateCounter(); });
+    ['smsScheduleAt', 'smsSender'].forEach(id => $(id).addEventListener('change', invalidate));
+    $('smsScheduleToggle').addEventListener('change', e => { $('smsScheduleGroup').hidden = !e.target.checked; invalidate(); });
+    box.querySelector('[data-goto="scheduled"]').addEventListener('click', () => setSmsView('scheduled'));
+
+    const payload = () => {
+        const message = msgBox.value.trim();
+        if (!message) { showToast('Write a message first', 'warning'); msgBox.focus(); return null; }
+        if (unknownPlaceholders(message).length) { showToast(`You can only use ${SMS_FIELDS.map(f => `{${f}}`).join(', ')}`, 'warning'); return null; }
+        const audience = aud.get();
+        if (!audience) return null;
+        const body = { message, audience, senderId: $('smsSender').value };
+        if ($('smsScheduleToggle').checked) {
+            if (!$('smsScheduleAt').value) { showToast('Choose when to send', 'warning'); return null; }
+            body.scheduleAt = new Date($('smsScheduleAt').value).toISOString();
+        }
         return body;
     };
 
     const estimate = async body => {
         const est = await adminApi('admin/sms/estimate', body);
-        const box = $('smsEstimate');
-        box.hidden = false;
-        box.className = `sms-estimate ${est.sufficient ? '' : 'bad'}`;
-        box.innerHTML = `<strong>${est.recipients.toLocaleString()}</strong> recipient${est.recipients === 1 ? '' : 's'} · <strong>${Number(est.units).toLocaleString()}</strong> unit${est.units === 1 ? '' : 's'}
+        const out = $('smsEstimate');
+        out.hidden = false;
+        out.className = `sms-estimate ${est.sufficient ? '' : 'bad'}`;
+        out.innerHTML = `<strong>${est.recipients.toLocaleString()}</strong> recipient${est.recipients === 1 ? '' : 's'} · <strong>${Number(est.units).toLocaleString()}</strong> unit${est.units === 1 ? '' : 's'}
             · ${Number(est.availableUnits).toLocaleString()} available
             ${est.skipped ? `<br><small>${est.skipped} member${est.skipped === 1 ? '' : 's'} skipped (no valid phone number)</small>` : ''}
-            ${est.sufficient ? '' : '<br><strong>Not enough units — top up your ProfJero wallet first.</strong>'}`;
-        lastEstimateKey = JSON.stringify(body);
+            ${est.sufficient ? '' : '<br><strong>Not enough units.</strong> <button type="button" class="link-btn" data-goto="buy">Buy SMS units</button>'}`;
+        out.querySelector('[data-goto="buy"]')?.addEventListener('click', () => setSmsView('buy'));
         return est;
     };
 
     $('smsEstimateBtn').addEventListener('click', async () => {
-        const body = validate();
+        const body = payload();
         if (!body) return;
         const btn = $('smsEstimateBtn');
         btn.disabled = true;
@@ -3377,7 +3160,7 @@ async function renderSmsPage() {
 
     $('smsForm').addEventListener('submit', async e => {
         e.preventDefault();
-        const body = validate();
+        const body = payload();
         if (!body) return;
         const btn = $('smsSendBtn');
         btn.disabled = true;
@@ -3387,29 +3170,436 @@ async function renderSmsPage() {
             const est = await estimate(body);
             if (!est.sufficient) return;
             const when = body.scheduleAt ? `on ${new Date(body.scheduleAt).toLocaleString()}` : 'now';
-            if (!confirm(`Send this SMS as ${est.senderId} ${when} to ${est.recipients} member${est.recipients === 1 ? '' : 's'}?\n\nIt will use about ${est.units} unit${est.units === 1 ? '' : 's'}.\n\nExample:\n${est.sample}`)) return;
+            if (!confirm(`Send this SMS as ${est.senderId} ${when} to ${est.recipients} recipient${est.recipients === 1 ? '' : 's'}?\n\nIt will use about ${est.units} unit${est.units === 1 ? '' : 's'}.\n\nExample:\n${est.sample}`)) return;
             const res = await adminApi('admin/sms/send', { ...body, requestId });
-            showToast(res.batch?.scheduled ? '📅 SMS scheduled' : `✅ SMS sent to ${res.batch?.recipients ?? est.recipients} member(s)`, 'success');
+            showToast(res.batch?.scheduled ? '📅 SMS scheduled' : `✅ SMS sent to ${res.batch?.recipients ?? est.recipients} recipient(s)`, 'success');
             requestId = crypto.randomUUID();
             smsSelected = new Set();
-            await renderSmsPage();
+            smsDraft = { message: '', numbers: '' };
+            smsHistoryAt = 0;
+            loadSmsStatus(true).then(st => { const b = document.getElementById('smsStatsBox'); if (b && activeTab === 'sms') b.innerHTML = smsStatsHtml(st); });
+            drawSmsSend(box, smsStatus);
         } catch (err) {
             showToast(err.message, 'error');
         } finally {
             if (document.body.contains(btn)) { btn.disabled = false; btn.innerHTML = original; }
         }
     });
+}
 
-    document.querySelectorAll('.sms-refresh').forEach(b => b.addEventListener('click', async () => {
-        b.disabled = true;
+// ----- history -----
+function smsHistoryTable() {
+    return `
+        <div class="sms-card">
+            <h3><i class="fas fa-clock-rotate-left"></i> Message history</h3>
+            <div class="table-responsive">
+                <table class="data-table sms-history">
+                    <thead><tr><th>Message</th><th>To</th><th>Status</th><th>Date</th><th></th></tr></thead>
+                    <tbody>
+                    ${smsHistory.length === 0 ? `<tr><td colspan="5"><div class="empty-state"><i class="fas fa-comment-sms"></i><p>No messages sent yet.</p></div></td></tr>` : ''}
+                    ${smsHistory.map(h => `
+                        <tr>
+                            <td class="sms-history-msg"><span class="sms-kind">${escapeHtml(SMS_KIND_LABELS[h.kind] || 'Bulk message')}${h.senderId ? ` · ${escapeHtml(h.senderId)}` : ''}</span>${escapeHtml(h.message || '')}</td>
+                            <td>${escapeHtml(h.audience || '')}<br><small class="sms-muted">${Number(h.recipients || 0)} recipient${h.recipients === 1 ? '' : 's'}${h.deliveredCount ? ` · ${Number(h.deliveredCount)} delivered` : ''}${h.failedCount ? ` · ${Number(h.failedCount)} failed` : ''}</small></td>
+                            <td>${smsStatusBadge(h.status === 'cancelled' ? 'cancelled' : h.scheduled && Date.parse(h.scheduleAt) > Date.now() ? 'scheduled' : h.scheduled ? 'sent' : h.status)}</td>
+                            <td><small>${h.scheduleAt ? `${Date.parse(h.scheduleAt) > Date.now() ? 'Scheduled for' : 'Sent'}<br>${escapeHtml(new Date(h.scheduleAt).toLocaleString())}` : escapeHtml(h.createdAt ? new Date(h.createdAt).toLocaleString() : '—')}</small><br><small class="sms-muted">${escapeHtml(h.sentBy || '')}</small></td>
+                            <td>${h.providerBatchId ? `<button class="action-btn sms-refresh" data-id="${escapeHtml(h.id)}" title="Refresh delivery status" aria-label="Refresh delivery status"><i class="fas fa-rotate"></i></button>` : ''}</td>
+                        </tr>`).join('')}
+                    </tbody>
+                </table>
+            </div>
+        </div>`;
+}
+
+async function drawSmsHistory(box) {
+    const draw = () => {
+        if (smsView !== 'history' || !document.body.contains(box)) return;
+        box.innerHTML = smsHistoryTable();
+        box.querySelectorAll('.sms-refresh').forEach(b => b.addEventListener('click', async () => {
+            b.disabled = true;
+            try {
+                const r = await adminApi('admin/sms/batch', { id: b.dataset.id });
+                const i = smsHistory.findIndex(h => h.id === b.dataset.id);
+                if (i >= 0) smsHistory[i] = { ...smsHistory[i], ...r.batch };
+                draw();
+            } catch (err) {
+                showToast(err.message, 'error');
+                b.disabled = false;
+            }
+        }));
+    };
+    if (smsHistoryAt) draw();
+    else box.innerHTML = '<div class="loading-spinner"><i class="fas fa-spinner fa-pulse"></i><p>Loading history…</p></div>';
+    if (Date.now() - smsHistoryAt > 30000) {
+        await loadSmsHistory();
+        smsHistoryAt = Date.now();
+        draw();
+    }
+}
+
+// ----- scheduled & repeating -----
+const SCHEDULE_PRESETS = [
+    { key: 'youthweek', label: 'Youth Week Celebration', icon: 'fa-people-group', repeat: 'yearly', month: null,
+        name: 'Youth Week Celebration', message: 'Hello {first_name}, Happy MYF Youth Week! Join us for this week\'s celebration activities. We Work, We Witness, We Worship!' },
+    { key: 'christmas', label: 'Christmas', icon: 'fa-tree', repeat: 'yearly', month: 11, day: 25, hour: 7,
+        name: 'Christmas greeting', message: 'Merry Christmas {first_name}! May the joy and peace of Christ fill your heart and home. From all of us at MYF {branch}.' },
+    { key: 'newyear', label: 'New Year', icon: 'fa-champagne-glasses', repeat: 'yearly', month: 0, day: 1, hour: 7,
+        name: 'New Year greeting', message: 'Happy New Year {first_name}! May God bless you and keep you throughout this year. MYF.' },
+    { key: 'easter', label: 'Easter', icon: 'fa-cross', repeat: 'none', month: null,
+        name: 'Easter greeting', message: 'He is risen! Happy Easter {first_name}. May the hope of the resurrection fill your life. MYF.' },
+    { key: 'weekly', label: 'Weekly meeting', icon: 'fa-church', repeat: 'weekly', month: null,
+        name: 'Weekly fellowship reminder', message: 'Hi {first_name}, reminder: MYF fellowship meeting today. See you there!' }
+];
+
+function nextDateFor(preset) {
+    const now = new Date();
+    if (preset.month == null) return '';
+    let d = new Date(now.getFullYear(), preset.month, preset.day, preset.hour || 7, 0);
+    if (d.getTime() < now.getTime() + 5 * 60000) d = new Date(now.getFullYear() + 1, preset.month, preset.day, preset.hour || 7, 0);
+    return toLocalDateTime(d.getTime());
+}
+
+function toLocalDateTime(ms) {
+    const d = new Date(ms);
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fmtWhen(iso) {
+    const t = Date.parse(iso);
+    return Number.isFinite(t) ? new Date(t).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
+}
+
+function scheduleCard(s) {
+    const state = !s.active ? 'paused' : s.nextAt ? 'active' : 'finished';
+    const stateLabel = { active: 'Active', paused: 'Paused', finished: 'Finished' }[state];
+    return `
+        <article class="sch-card st-${state}" data-id="${escapeHtml(s.id)}">
+            <div class="sch-head">
+                <h4>${escapeHtml(s.name)}</h4>
+                <span class="chip chip-repeat"><i class="fas fa-repeat"></i> ${escapeHtml(REPEAT_LABELS[s.repeat] || s.repeat)}</span>
+                <span class="chip chip-${state === 'active' ? 'live' : state === 'paused' ? 'draft' : 'muted'}">${stateLabel}</span>
+            </div>
+            <p class="sch-msg">${escapeHtml(s.message)}</p>
+            <div class="sch-meta">
+                <span><i class="far fa-calendar"></i> ${s.nextAt && s.active ? `Next: <strong>${escapeHtml(fmtWhen(s.nextAt))}</strong>` : s.active ? 'No more sends' : `First: ${escapeHtml(fmtWhen(s.startAt))}`}</span>
+                <span><i class="fas fa-users"></i> ${escapeHtml(s.audienceLabel || '')} (${Number(s.recipients || 0).toLocaleString()})</span>
+                <span><i class="fas fa-id-badge"></i> ${escapeHtml(s.senderId || '')}</span>
+                ${s.sentCount ? `<span><i class="fas fa-check-double"></i> Sent ${Number(s.sentCount)} time${s.sentCount === 1 ? '' : 's'}</span>` : ''}
+                ${s.endAt ? `<span><i class="fas fa-flag-checkered"></i> Until ${escapeHtml(new Date(s.endAt).toLocaleDateString())}</span>` : ''}
+            </div>
+            ${s.lastError && s.active ? `<p class="sch-error"><i class="fas fa-triangle-exclamation"></i> ${escapeHtml(s.lastError)}</p>` : ''}
+            <div class="sch-actions">
+                <button type="button" class="btn-mini" data-act="edit"><i class="fas fa-pen"></i> Edit</button>
+                <button type="button" class="btn-mini" data-act="toggle">${s.active ? '<i class="fas fa-pause"></i> Pause' : '<i class="fas fa-play"></i> Resume'}</button>
+                <button type="button" class="btn-mini danger" data-act="delete"><i class="fas fa-trash"></i> Delete</button>
+            </div>
+        </article>`;
+}
+
+async function drawSmsSchedules(box, status, refresh = true) {
+    const draw = () => {
+        if (smsView !== 'scheduled' || !document.body.contains(box)) return;
+        const list = smsSchedules || [];
+        box.innerHTML = `
+            <div class="sms-card">
+                <div class="sch-top">
+                    <div>
+                        <h3><i class="fas fa-calendar-days"></i> Scheduled &amp; repeating messages</h3>
+                        <p class="sms-muted sms-help">Set a message once and it goes out automatically — e.g. every Christmas, every Youth Week, or every Sunday.
+                            Units are only used when each message is sent.</p>
+                    </div>
+                    <button type="button" class="btn-gold" id="schNew"><i class="fas fa-plus"></i> New scheduled message</button>
+                </div>
+                <div class="sch-presets" aria-label="Quick start">
+                    ${SCHEDULE_PRESETS.map(p => `<button type="button" class="sch-preset" data-preset="${p.key}"><i class="fas ${p.icon}"></i> ${escapeHtml(p.label)}</button>`).join('')}
+                </div>
+                <div class="sch-list">
+                    ${smsSchedules == null ? '<div class="loading-spinner"><i class="fas fa-spinner fa-pulse"></i><p>Loading…</p></div>'
+                        : list.length ? list.map(scheduleCard).join('')
+                            : '<div class="empty-state"><i class="fas fa-calendar-plus"></i><h3>No scheduled messages yet</h3><p>Pick a quick start above, or create your own.</p></div>'}
+                </div>
+            </div>`;
+        box.querySelector('#schNew').addEventListener('click', () => openScheduleEditor(status));
+        box.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => openScheduleEditor(status, null, SCHEDULE_PRESETS.find(p => p.key === b.dataset.preset))));
+        box.querySelector('.sch-list').addEventListener('click', async e => {
+            const btn = e.target.closest('button[data-act]');
+            if (!btn) return;
+            const s = (smsSchedules || []).find(x => x.id === btn.closest('.sch-card').dataset.id);
+            if (!s) return;
+            if (btn.dataset.act === 'edit') return openScheduleEditor(status, s);
+            if (btn.dataset.act === 'delete' && !confirm(`Delete "${s.name}"? Messages already booked will be cancelled.`)) return;
+            btn.disabled = true;
+            try {
+                if (btn.dataset.act === 'delete') {
+                    await adminApi('admin/sms/schedules/delete', { id: s.id });
+                    smsSchedules = smsSchedules.filter(x => x.id !== s.id);
+                    showToast('Scheduled message deleted', 'success');
+                } else {
+                    const r = await adminApi('admin/sms/schedules/toggle', { id: s.id, active: !s.active });
+                    smsSchedules = smsSchedules.map(x => (x.id === s.id ? r.schedule : x));
+                    showToast(r.schedule.active ? '▶️ Resumed' : '⏸️ Paused — nothing will be sent until you resume it', 'success');
+                }
+                draw();
+            } catch (err) {
+                showToast(err.message, 'error');
+                btn.disabled = false;
+            }
+        });
+    };
+    draw();
+    if (!refresh) return;
+    try {
+        smsSchedules = (await adminApi('admin/sms/schedules', null, 'GET')).schedules;
+    } catch (e) {
+        if (smsSchedules == null) smsSchedules = [];
+        showToast(e.message, 'error');
+    }
+    draw();
+}
+
+function openScheduleEditor(status, s = null, preset = null) {
+    const init = s || (preset ? { name: preset.name, message: preset.message, repeat: preset.repeat } : { repeat: 'yearly' });
+    const startValue = s ? toLocalDateTime(Date.parse(s.startAt)) : preset ? nextDateFor(preset) : '';
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+        <div class="modal-container modal-wide" role="dialog" aria-modal="true" aria-label="Scheduled message">
+            <div class="modal-header"><h3><i class="fas fa-calendar-days"></i> ${s ? 'Edit scheduled message' : 'New scheduled message'}</h3><button type="button" class="modal-close" aria-label="Close">&times;</button></div>
+            <form id="schForm" novalidate>
+                <div class="modal-body">
+                    <div class="form-grid-2">
+                        <div class="form-group"><label for="schName">Name *</label><input id="schName" maxlength="80" placeholder="e.g. Christmas greeting" value="${escapeHtml(init.name || '')}"></div>
+                        <div class="form-group"><label for="schSender">Send as (Sender ID)</label><select id="schSender">${senderOptions(status, s?.senderId)}</select></div>
+                    </div>
+                    ${audienceHtml('sch', s?.audience || {})}
+                    ${messageFieldHtml('schMessage', init.message || '')}
+                    <div class="form-grid-2">
+                        <div class="form-group"><label for="schStart">${preset?.month == null && preset ? 'First send (choose the date) *' : 'First send *'}</label><input type="datetime-local" id="schStart" value="${startValue}"></div>
+                        <div class="form-group"><label for="schRepeat">Repeat</label>
+                            <select id="schRepeat">${REPEATS.map(r => `<option value="${r}" ${r === (init.repeat || 'none') ? 'selected' : ''}>${escapeHtml(REPEAT_LABELS[r])}</option>`).join('')}</select></div>
+                    </div>
+                    <div class="form-group" id="schEndGroup"><label for="schEnd">Stop after (optional)</label><input type="date" id="schEnd" value="${s?.endAt ? new Date(s.endAt).toISOString().slice(0, 10) : ''}"></div>
+                    <div class="sch-next" id="schNext" aria-live="polite"></div>
+                    <label class="inline-check"><input type="checkbox" id="schActive" ${s?.active === false ? '' : 'checked'}> Active (untick to save it paused)</label>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn-secondary" data-close>Cancel</button>
+                    <button type="submit" class="btn-gold" id="schSave"><i class="fas fa-save"></i> Save schedule</button>
+                </div>
+            </form>
+        </div>`;
+    document.body.appendChild(modal);
+    const $ = id => modal.querySelector(`#${id}`);
+    const close = () => modal.remove();
+    modal.querySelectorAll('.modal-close, [data-close]').forEach(b => b.addEventListener('click', close));
+    const aud = bindAudience(modal, 'sch', s?.audience || {});
+    bindMessageBox(modal, $('schMessage'), $('schMessageCounter'), $('schMessageUnicode'), $('schMessagePreview'), () => aud.sample());
+    const preview = () => {
+        const startMs = new Date($('schStart').value).getTime();
+        const repeat = $('schRepeat').value;
+        $('schEndGroup').hidden = repeat === 'none';
+        const endMs = repeat !== 'none' && $('schEnd').value ? Date.parse(`${$('schEnd').value}T23:59:59`) : null;
+        const next = Number.isFinite(startMs) ? upcomingOccurrences({ startMs, repeat, endMs }, { after: Date.now() + 60000, max: 4 }) : [];
+        $('schNext').innerHTML = !Number.isFinite(startMs) ? '<i class="far fa-calendar"></i> Choose when the first message goes out.'
+            : next.length ? `<i class="far fa-calendar-check"></i> Next send${next.length === 1 ? '' : 's'}: ${next.map(t => `<strong>${escapeHtml(fmtWhen(new Date(t).toISOString()))}</strong>`).join(' · ')}${repeat !== 'none' && next.length === 4 ? ' …' : ''}`
+                : '<span class="sms-num-error"><i class="fas fa-triangle-exclamation"></i> No future send date — pick a later time.</span>';
+    };
+    ['schStart', 'schRepeat', 'schEnd'].forEach(id => $(id).addEventListener('input', preview));
+    preview();
+    setTimeout(() => (init.name ? $('schStart') : $('schName')).focus(), 50);
+    modal.querySelector('#schForm').addEventListener('submit', async e => {
+        e.preventDefault();
+        const name = $('schName').value.trim();
+        const message = $('schMessage').value.trim();
+        if (!name) { showToast('Give it a name', 'warning'); $('schName').focus(); return; }
+        if (!message) { showToast('Write the message', 'warning'); $('schMessage').focus(); return; }
+        if (unknownPlaceholders(message).length) { showToast(`You can only use ${SMS_FIELDS.map(f => `{${f}}`).join(', ')}`, 'warning'); return; }
+        const startMs = new Date($('schStart').value).getTime();
+        if (!Number.isFinite(startMs)) { showToast('Choose the date and time of the first message', 'warning'); $('schStart').focus(); return; }
+        const audience = aud.get();
+        if (!audience) return;
+        const repeat = $('schRepeat').value;
+        const body = {
+            id: s?.id, name, message, repeat, senderId: $('schSender').value, audience, active: $('schActive').checked,
+            startAt: new Date(startMs).toISOString(),
+            endAt: repeat !== 'none' && $('schEnd').value ? new Date(`${$('schEnd').value}T23:59:59`).toISOString() : null
+        };
+        const btn = $('schSave');
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Saving…';
         try {
-            await adminApi('admin/sms/batch', { id: b.dataset.id });
-            await renderSmsPage();
+            const r = await adminApi('admin/sms/schedules/save', body);
+            smsSchedules = [r.schedule, ...(smsSchedules || []).filter(x => x.id !== r.schedule.id)];
+            showToast(r.schedule.nextAt && r.schedule.active ? `📅 Saved. Next send: ${fmtWhen(r.schedule.nextAt)}` : '📅 Saved', 'success');
+            if (r.schedule.lastError) showToast(`Saved, but: ${r.schedule.lastError}`, 'warning');
+            close();
+            smsHistoryAt = 0;
+            const box = document.getElementById('smsViewBox');
+            if (box && smsView === 'scheduled') drawSmsSchedules(box, status, false);
         } catch (err) {
             showToast(err.message, 'error');
-            b.disabled = false;
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-save"></i> Save schedule';
         }
-    }));
+    });
+}
+
+// ----- buy SMS units -----
+const PAYMENT_LABELS = { pending: ['Awaiting payment', 'scheduled'], success: ['Paid', 'completed'], paid: ['Paid', 'completed'], failed: ['Failed', 'failed'], abandoned: ['Not completed', 'failed'], cancelled: ['Cancelled', 'failed'] };
+
+function money(v, currency = 'GHS') {
+    return `${currency} ${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+async function drawSmsBuy(box, status) {
+    let choice = null; // package id or 'custom'
+    const draw = () => {
+        if (smsView !== 'buy' || !document.body.contains(box)) return;
+        const pr = smsPricing;
+        const cur = pr?.currency || 'GHS';
+        box.innerHTML = `
+            <div class="sms-layout sms-buy">
+                <form class="sms-card" id="buyForm" novalidate>
+                    <h3><i class="fas fa-cart-shopping"></i> Buy SMS units</h3>
+                    <p class="sms-muted sms-help">1 unit = 1 SMS page to 1 person. Pay securely with Mobile Money or card on the ProfJero checkout page;
+                        the units are added to your balance as soon as the payment is confirmed.</p>
+                    ${!pr ? '<div class="loading-spinner"><i class="fas fa-spinner fa-pulse"></i><p>Loading prices…</p></div>' : `
+                    <div class="pkg-grid" role="radiogroup" aria-label="Choose a package">
+                        ${pr.packages.map(p => `
+                            <button type="button" class="pkg ${choice === p.id ? 'active' : ''}" data-pkg="${escapeHtml(p.id)}" role="radio" aria-checked="${choice === p.id}">
+                                <span class="pkg-name">${escapeHtml(p.name)}</span>
+                                <span class="pkg-units">${Number(p.units).toLocaleString()} <small>SMS</small></span>
+                                <span class="pkg-price">${escapeHtml(money(p.priceGhs, cur))}</span>
+                                <span class="pkg-rate">${escapeHtml(cur)} ${(p.priceGhs / p.units).toFixed(3)} each</span>
+                            </button>`).join('')}
+                        ${pr.unitPriceGhs ? `<button type="button" class="pkg pkg-custom ${choice === 'custom' ? 'active' : ''}" data-pkg="custom" role="radio" aria-checked="${choice === 'custom'}">
+                            <span class="pkg-name">Custom</span><span class="pkg-units"><i class="fas fa-sliders"></i></span>
+                            <span class="pkg-price">Any amount</span><span class="pkg-rate">${escapeHtml(cur)} ${pr.unitPriceGhs.toFixed(3)} each</span></button>` : ''}
+                    </div>
+                    <div class="form-group" id="buyCustom" ${choice === 'custom' ? '' : 'hidden'}>
+                        <label for="buyUnits">Number of units (minimum ${pr.minUnits.toLocaleString()})</label>
+                        <input type="number" id="buyUnits" min="${pr.minUnits}" max="${pr.maxUnits}" step="1" inputmode="numeric" placeholder="${pr.minUnits}">
+                    </div>
+                    <div class="form-grid-2">
+                        <div class="form-group"><label for="buyEmail">Receipt email</label><input type="email" id="buyEmail" value="${escapeHtml(currentUser?.email || '')}" autocomplete="email"></div>
+                        <div class="form-group"><label for="buyMethod">Pay with</label>
+                            <select id="buyMethod"><option value="mobile_money">Mobile Money</option><option value="card">Card</option><option value="">Choose on the payment page</option></select></div>
+                    </div>
+                    <div class="buy-summary" id="buySummary" aria-live="polite">Choose a package.</div>
+                    <div class="sms-actions"><button type="submit" class="btn-gold" id="buyBtn" disabled><i class="fas fa-lock"></i> Continue to payment</button></div>`}
+                </form>
+                <div class="sms-card">
+                    <h3><i class="fas fa-receipt"></i> Purchases <button type="button" class="link-btn" id="payRefresh" title="Refresh">Refresh</button></h3>
+                    ${smsPaymentsList == null ? '<div class="loading-spinner"><i class="fas fa-spinner fa-pulse"></i></div>'
+                        : smsPaymentsList.length ? `<div class="table-responsive"><table class="data-table pay-table"><thead><tr><th>Date</th><th>Units</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>
+                        ${smsPaymentsList.map(p => {
+                            const [label, badge] = PAYMENT_LABELS[p.status] || [p.status, 'sent'];
+                            return `<tr data-ref="${escapeHtml(p.reference)}">
+                                <td><small>${escapeHtml(new Date(p.createdAt).toLocaleString())}</small><br><small class="sms-muted">${escapeHtml(p.createdBy || '')}</small></td>
+                                <td>${Number(p.units).toLocaleString()}${p.packageName ? `<br><small class="sms-muted">${escapeHtml(p.packageName)}</small>` : ''}</td>
+                                <td>${escapeHtml(money(p.amountGhs, p.currency))}</td>
+                                <td>${smsStatusBadge(badge, label)}</td>
+                                <td class="pay-actions">${p.status === 'pending' ? `<button type="button" class="btn-mini" data-check="${escapeHtml(p.reference)}"><i class="fas fa-rotate"></i> Check</button>${p.checkoutUrl ? `<a class="btn-mini primary" href="${escapeHtml(p.checkoutUrl)}" rel="noopener">Pay now</a>` : ''}` : ''}</td>
+                            </tr>`;
+                        }).join('')}</tbody></table></div>`
+                            : '<div class="empty-state"><i class="fas fa-receipt"></i><p>No purchases yet.</p></div>'}
+                </div>
+            </div>`;
+        bind();
+    };
+    const summary = () => {
+        const pr = smsPricing;
+        const btn = box.querySelector('#buyBtn');
+        const out = box.querySelector('#buySummary');
+        if (!pr || !btn) return null;
+        let units = 0, price = 0;
+        if (choice === 'custom') {
+            units = Number(box.querySelector('#buyUnits').value);
+            if (!Number.isInteger(units) || units < pr.minUnits || units > pr.maxUnits) {
+                out.textContent = `Enter at least ${pr.minUnits.toLocaleString()} units.`;
+                btn.disabled = true;
+                return null;
+            }
+            price = Math.round(units * pr.unitPriceGhs * 100) / 100;
+        } else {
+            const p = pr.packages.find(x => x.id === choice);
+            if (!p) { out.textContent = 'Choose a package.'; btn.disabled = true; return null; }
+            units = p.units; price = p.priceGhs;
+        }
+        const bal = Number(smsStatus?.availableUnits);
+        out.innerHTML = `<strong>${units.toLocaleString()}</strong> SMS units for <strong>${escapeHtml(money(price, pr.currency))}</strong>${Number.isFinite(bal) ? ` · balance after payment: ${(bal + units).toLocaleString()}` : ''}`;
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fas fa-lock"></i> Pay ${escapeHtml(money(price, pr.currency))}`;
+        return { units, price };
+    };
+    const bind = () => {
+        box.querySelectorAll('[data-pkg]').forEach(b => b.addEventListener('click', () => {
+            choice = b.dataset.pkg;
+            box.querySelectorAll('[data-pkg]').forEach(x => { x.classList.toggle('active', x === b); x.setAttribute('aria-checked', String(x === b)); });
+            box.querySelector('#buyCustom').hidden = choice !== 'custom';
+            if (choice === 'custom') box.querySelector('#buyUnits').focus();
+            summary();
+        }));
+        box.querySelector('#buyUnits')?.addEventListener('input', summary);
+        if (choice) summary();
+        box.querySelector('#payRefresh').addEventListener('click', () => loadPayments(true));
+        box.querySelectorAll('[data-check]').forEach(b => b.addEventListener('click', async () => {
+            b.disabled = true;
+            try {
+                const r = await adminApi('admin/sms/payment', { reference: b.dataset.check });
+                smsPaymentsList = smsPaymentsList.map(p => (p.reference === r.payment.reference ? r.payment : p));
+                showToast(r.payment.status === 'success' || r.payment.status === 'paid' ? `✅ Payment confirmed — ${Number(r.payment.units).toLocaleString()} units added` : 'Payment not completed yet', r.payment.status === 'pending' ? 'info' : 'success');
+                if (r.payment.status !== 'pending') refreshBalance();
+                draw();
+            } catch (err) { showToast(err.message, 'error'); b.disabled = false; }
+        }));
+        box.querySelector('#buyForm').addEventListener('submit', async e => {
+            e.preventDefault();
+            const pick = summary();
+            if (!pick) return;
+            const email = box.querySelector('#buyEmail').value.trim();
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { showToast('Enter a valid email for the receipt', 'warning'); return; }
+            if (!confirm(`Buy ${pick.units.toLocaleString()} SMS units for ${money(pick.price, smsPricing.currency)}?\n\nYou will be taken to the secure ProfJero payment page.`)) return;
+            const btn = box.querySelector('#buyBtn');
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Starting payment…';
+            try {
+                const body = { email, method: box.querySelector('#buyMethod').value || undefined, requestId: crypto.randomUUID() };
+                if (choice === 'custom') body.units = pick.units; else body.packageId = choice;
+                const r = await adminApi('admin/sms/buy', body);
+                window.location.assign(r.checkoutUrl);
+            } catch (err) {
+                showToast(err.message, 'error');
+                summary();
+            }
+        });
+    };
+    const refreshBalance = () => loadSmsStatus(true).then(st => {
+        const b = document.getElementById('smsStatsBox');
+        if (b && activeTab === 'sms') b.innerHTML = smsStatsHtml(st);
+        if (smsView === 'buy') summary();
+    });
+    const loadPayments = async (manual = false) => {
+        try {
+            smsPaymentsList = (await adminApi('admin/sms/payments', null, 'GET')).payments;
+            if (manual) refreshBalance();
+        } catch (e) { if (smsPaymentsList == null) smsPaymentsList = []; showToast(e.message, 'error'); }
+        draw();
+    };
+    draw();
+    const jobs = [loadPayments()];
+    if (!smsPricing) {
+        jobs.push(adminApi('admin/sms/pricing', null, 'GET').then(p => { smsPricing = p; draw(); }).catch(e => showToast(e.message, 'error')));
+    }
+    await Promise.all(jobs);
+    if (smsPaymentReturn) {
+        smsPaymentReturn = false;
+        const last = smsPaymentsList?.[0];
+        if (last && (last.status === 'success' || last.status === 'paid')) showToast(`✅ Payment confirmed — ${Number(last.units).toLocaleString()} SMS units added`, 'success');
+        else if (last) showToast('Payment not confirmed yet. If you paid, press “Check” in a moment.', 'info');
+        refreshBalance();
+    }
 }
 
 /** Texts newly approved members (if the "Member approved" message is on). Never blocks the UI. */

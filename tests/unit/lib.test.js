@@ -29,7 +29,7 @@ test('PIN validation rejects bad input', async () => {
 });
 
 test('admin portal ships an identical copy of the PIN library', () => {
-  for (const f of ['pin.js', 'encoding.js', 'sms.js']) {
+  for (const f of ['pin.js', 'encoding.js', 'sms.js', 'schedule.js']) {
     assert.equal(
       readFileSync(new URL(`../../admin/js/${f}`, import.meta.url), 'utf8'),
       readFileSync(new URL(`../../shared/api/lib/${f}`, import.meta.url), 'utf8'),
@@ -124,4 +124,39 @@ test('SMS page counting follows the provider billing rules', async () => {
   assert.equal(smsPages('é'.repeat(71) + '“').pages, 2);
   assert.deepEqual(unknownPlaceholders('Hi {first_name}, {surname|x} {branch} {balance}'), ['surname', 'balance']);
   assert.equal(renderSms('Hi {first_name|friend} of {branch}', { branch: 'Wesley' }), 'Hi friend of Wesley');
+});
+
+test('member site ships an identical copy of the rich-text cleaner', () => {
+  assert.equal(
+    readFileSync(new URL('../../members/assets/richtext.js', import.meta.url), 'utf8'),
+    readFileSync(new URL('../../admin/js/richtext.js', import.meta.url), 'utf8')
+  );
+});
+
+test('repeating schedules: next occurrences', async () => {
+  const { upcomingOccurrences, occurrenceAt, dayKey, dayStart, addDays } = await import('../../shared/api/lib/schedule.js');
+  const iso = ts => ts.map(t => new Date(t).toISOString());
+  const start = Date.parse('2026-01-31T08:00:00Z');
+  assert.deepEqual(iso(upcomingOccurrences({ startMs: start, repeat: 'monthly' }, { after: Date.parse('2026-01-01T00:00:00Z'), max: 4 })),
+    ['2026-01-31T08:00:00.000Z', '2026-02-28T08:00:00.000Z', '2026-03-31T08:00:00.000Z', '2026-04-30T08:00:00.000Z'], '31st clamps to month end');
+  assert.equal(new Date(occurrenceAt(Date.parse('2028-02-29T07:00:00Z'), 'yearly', 1)).toISOString(), '2029-02-28T07:00:00.000Z');
+  // Christmas every year: from mid-2027, the next one is Dec 2027, even outside a short horizon.
+  const xmas = Date.parse('2026-12-25T07:00:00Z');
+  assert.deepEqual(iso(upcomingOccurrences({ startMs: xmas, repeat: 'yearly' }, { after: Date.parse('2027-06-01T00:00:00Z'), until: Date.parse('2027-07-01T00:00:00Z') })), ['2027-12-25T07:00:00.000Z']);
+  assert.deepEqual(iso(upcomingOccurrences({ startMs: xmas, repeat: 'weekly' }, { after: xmas, until: xmas + 15 * 86400000, max: 10 })), ['2027-01-01T07:00:00.000Z', '2027-01-08T07:00:00.000Z']);
+  assert.deepEqual(upcomingOccurrences({ startMs: xmas, repeat: 'daily', endMs: xmas + 86400000 }, { after: xmas + 86400000 }), [], 'ended');
+  assert.deepEqual(upcomingOccurrences({ startMs: xmas, repeat: 'none' }, { after: xmas + 1 }), []);
+  assert.equal(upcomingOccurrences({ startMs: Date.parse('2020-01-01T00:00:00Z'), repeat: 'daily' }, { after: Date.parse('2026-05-05T12:00:00Z'), max: 1 })[0], Date.parse('2026-05-06T00:00:00Z'), 'fast-forwards far past starts');
+  assert.equal(dayKey(Date.parse('2026-12-04T23:59:00Z')), '2026-12-04');
+  assert.equal(dayStart('2026-02-30'), NaN);
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+});
+
+test('other phone numbers typed by an admin', async () => {
+  const { parseNumberList } = await import('../../shared/api/lib/sms.js');
+  const r = parseNumberList('0244 123 456, Kofi Mensah\n+233201112222; 0201112222\n00447700900123\n12345, Bad\nhello\n244555666');
+  assert.deepEqual(r.numbers, [
+    { phone: '0244123456', name: 'Kofi Mensah' }, { phone: '0201112222', name: '' }, { phone: '+447700900123', name: '' }, { phone: '0244555666', name: '' }
+  ]);
+  assert.deepEqual(r.invalid, ['12345', 'Bad', 'hello']);
 });

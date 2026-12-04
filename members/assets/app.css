@@ -389,3 +389,13 @@ main { flex: 1; width: 100%; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* Formatted announcements (cleaned by assets/richtext.js) */
+.announcement .rich { color: var(--ink-2); margin: 0 0 .4rem; overflow-wrap: anywhere; }
+.announcement .rich p { margin: 0 0 .5rem; white-space: normal; }
+.announcement .rich h2 { font-size: 1.15rem; margin: .5rem 0 .3rem; }
+.announcement .rich h3 { font-size: 1.02rem; margin: .4rem 0 .25rem; display: block; }
+.announcement .rich ul, .announcement .rich ol { margin: 0 0 .5rem 1.25rem; padding: 0; }
+.announcement .rich blockquote { margin: .5rem 0; padding: .4rem .8rem; border-left: 4px solid var(--yellow-400, #f2e633); background: var(--yellow-100, #fffbe0); border-radius: 0 8px 8px 0; }
+.announcement .rich a { color: var(--navy-500, #241a6b); text-decoration: underline; }
+.offline-note { margin: 0 0 .75rem; }

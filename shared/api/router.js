@@ -20,6 +20,12 @@
 //   POST /api/admin/admins/create    -> (super admin) create an admin; random password sent by SMS
 //   POST /api/admin/admins/reset-password -> (super admin) new random password sent by SMS
 //   POST /api/admin/admins/remove    -> (super admin) remove an admin and disable their login
+//   GET  /api/admin/sms/pricing      -> (admin) SMS packages and unit price
+//   POST /api/admin/sms/buy          -> (admin) start a wallet top-up; returns the checkout link
+//   POST /api/admin/sms/payment      -> (admin) re-check one top-up
+//   GET  /api/admin/sms/payments     -> (admin) recent top-ups
+//   GET  /api/admin/sms/schedules    -> (admin) scheduled/repeating messages (tops up bookings)
+//   POST /api/admin/sms/schedules/save|toggle|delete -> (admin) manage them
 //
 // Required secrets / variables (Cloudflare Pages > Settings > Variables and Secrets)
 //   FIREBASE_SERVICE_ACCOUNT  (secret)  full JSON of a Firebase service account key
@@ -41,8 +47,9 @@ import { sha256Hex, sha1Hex, randomId, safeEqual } from './lib/encoding.js';
 import {
   smsConfigured, sendSms, estimateSms, getSmsBalance, getSmsBatch, getApprovedSenderIds, SmsError, smsPages,
   unknownPlaceholders, renderSms, MAX_SMS_LENGTH, MAX_SMS_RECIPIENTS, SMS_FIELDS,
-  SMS_TEMPLATES, validateTemplate, renderTemplate
+  SMS_TEMPLATES, validateTemplate, renderTemplate, smsRequest, cancelSmsCampaign, normalizeSmsNumber, MAX_CUSTOM_NUMBERS
 } from './lib/sms.js';
+import { REPEATS, upcomingOccurrences, dayKey } from './lib/schedule.js';
 import { createAuthUser, setAuthPassword, setAuthDisabled, generatePassword, AuthAdminError } from './lib/auth-admin.js';
 import {
   normalizePhone, isValidPhone, phoneVariants, isValidEmail, cleanText, MEMBER_TYPES, isSafeCustomKey
@@ -73,13 +80,13 @@ function json(data, status = 200, headers = {}) {
   });
 }
 
-async function readJson(request) {
+async function readJson(request, maxBytes = MAX_BODY) {
   const len = parseInt(request.headers.get('content-length') || '0', 10);
-  if (len > MAX_BODY) throw new HttpError(413, 'Request too large');
+  if (len > maxBytes) throw new HttpError(413, 'Request too large');
   const ct = request.headers.get('content-type') || '';
   if (!ct.includes('application/json')) throw new HttpError(415, 'Expected JSON');
   const text = await request.text();
-  if (text.length > MAX_BODY) throw new HttpError(413, 'Request too large');
+  if (text.length > maxBytes) throw new HttpError(413, 'Request too large');
   try {
     const body = JSON.parse(text || '{}');
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error();
@@ -961,12 +968,31 @@ function cleanSmsMessage(v) {
   return v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '').trim();
 }
 
+/** Validates other phone numbers typed by an admin: [{ phone, name }] or ['0244…']. */
+function customNumbers(input) {
+  const list = Array.isArray(input) ? input : [];
+  if (list.length > MAX_CUSTOM_NUMBERS) throw new HttpError(400, `At most ${MAX_CUSTOM_NUMBERS.toLocaleString()} other numbers per message`);
+  const out = [];
+  for (const item of list) {
+    const raw = typeof item === 'string' ? item : item && typeof item === 'object' ? item.phone : '';
+    const phone = normalizeSmsNumber(typeof raw === 'string' ? raw : '');
+    if (!phone) throw new HttpError(400, `"${cleanText(raw, 30)}" is not a valid phone number`);
+    const name = typeof item === 'object' ? cleanText(item.name, 60).replace(/[<>{}]/g, '') : '';
+    out.push({ phone, name });
+  }
+  return out;
+}
+
 async function resolveAudience(db, admin, audience) {
   const a = audience && typeof audience === 'object' ? audience : {};
   const scopeBranch = admin.role === 'branch_admin' ? admin.branchId : null;
+  const extra = customNumbers(a.numbers);
   let members = [];
   let label = 'All approved members';
-  if (a.type === 'members') {
+  if (a.type === 'numbers') {
+    if (!extra.length) throw new HttpError(400, 'Enter at least one phone number');
+    label = '';
+  } else if (a.type === 'members') {
     const ids = [...new Set((Array.isArray(a.memberIds) ? a.memberIds : []).filter(id => typeof id === 'string' && ID_RE.test(id)))];
     if (!ids.length) throw new HttpError(400, 'Select at least one member');
     if (ids.length > 1000) throw new HttpError(400, 'Select at most 1,000 members, or send to a whole branch instead');
@@ -1000,13 +1026,24 @@ async function resolveAudience(db, admin, audience) {
     const name = cleanText(m.fullName, 100) || 'Member';
     recipients.push({ phone, fields: { first_name: firstName(name) || 'Member', name, branch: cleanText(m.branchName, 100) || 'MYF' } });
   }
+  let added = 0;
+  for (const n of extra) {
+    if (seen.has(n.phone)) continue;
+    seen.add(n.phone);
+    added++;
+    recipients.push({ phone: n.phone, fields: { first_name: firstName(n.name) || 'Friend', name: n.name || 'Friend', branch: 'MYF' } });
+  }
+  if (extra.length) {
+    const nums = `${added} other number${added === 1 ? '' : 's'}`;
+    label = label ? `${label} + ${nums}` : nums;
+  }
   if (recipients.length > MAX_SMS_RECIPIENTS) throw new HttpError(400, `At most ${MAX_SMS_RECIPIENTS.toLocaleString()} recipients per message`);
   return { recipients, skipped, label };
 }
 
 async function prepareBulkSms(request, env, db, fetchImpl) {
   const ctx = await requireAdmin(request, env, db, fetchImpl);
-  const body = await readJson(request);
+  const body = await readJson(request, 96 * 1024);
   const message = cleanSmsMessage(body.message);
   if (!message) throw new HttpError(400, 'Write a message first');
   if (message.length > MAX_SMS_LENGTH) throw new HttpError(400, `Messages can be at most ${MAX_SMS_LENGTH} characters`);
@@ -1018,7 +1055,7 @@ async function prepareBulkSms(request, env, db, fetchImpl) {
   const settings = await getSmsSettings(db);
   const senderId = await chooseSender(env, settings, typeof body.senderId === 'string' ? body.senderId.trim() : '', fetchImpl);
   const audience = await resolveAudience(db, ctx.admin, body.audience);
-  if (!audience.recipients.length) throw new HttpError(400, 'No approved members with a valid phone number match this audience');
+  if (!audience.recipients.length) throw new HttpError(400, 'No one to send to: no approved members with a valid phone number match, and no other numbers were entered');
   return { ...ctx, body, message, audience, senderId };
 }
 
@@ -1174,6 +1211,467 @@ async function handleAdminSmsSettingsSave({ request, env, db, fetchImpl }) {
   return json({ ok: true });
 }
 
+// ----- buying SMS units (ProfJero wallet top-up) -----
+let pricingCache = { exp: 0, data: null };
+
+export function __resetPricingCache() {
+  pricingCache = { exp: 0, data: null };
+}
+
+async function getPricing(env, fetchImpl) {
+  if (pricingCache.data && pricingCache.exp > Date.now()) return pricingCache.data;
+  const data = await smsRequest(env, 'GET', '/v1/pricing', { fetchImpl });
+  const svc = (Array.isArray(data?.services) ? data.services : []).find(x => x && x.service === 'sms' && x.active !== false) || {};
+  const out = {
+    currency: cleanText(svc.currency, 8) || 'GHS',
+    unitPriceGhs: Number(svc.unitPriceGhs) > 0 ? Number(svc.unitPriceGhs) : null,
+    minUnits: Math.max(1, Number(svc.minPurchaseUnits) || 1),
+    maxUnits: Number(svc.maxPurchaseUnits) > 0 ? Number(svc.maxPurchaseUnits) : 1000000,
+    packages: (Array.isArray(svc.packages) ? svc.packages : [])
+      .filter(p => p && p.active !== false)
+      .sort((a, b) => (Number(a.displayOrder) || 0) - (Number(b.displayOrder) || 0))
+      .map(p => ({ id: cleanText(p.id, 60), name: cleanText(p.name, 40) || 'Package', units: Number(p.units), priceGhs: Number(p.priceGhs), effectiveRate: Number(p.effectiveRate) || null }))
+      .filter(p => /^[A-Za-z0-9_-]{1,60}$/.test(p.id) && p.units > 0 && p.priceGhs > 0)
+  };
+  pricingCache = { exp: Date.now() + 10 * 60 * 1000, data: out };
+  return out;
+}
+
+async function handleAdminSmsPricing({ request, env, db, fetchImpl }) {
+  await requireAdmin(request, env, db, fetchImpl);
+  if (!smsConfigured(env)) throw new HttpError(503, 'SMS is not set up yet.', { code: 'sms_unavailable' });
+  try {
+    return json({ ok: true, ...(await getPricing(env, fetchImpl)) });
+  } catch (e) {
+    throw smsHttpError(e);
+  }
+}
+
+const PAYMENT_REF = /^[A-Za-z0-9_-]{4,100}$/;
+
+function paymentView(p) {
+  return {
+    reference: p.reference, packageName: p.packageName || null, units: p.units, amountGhs: p.amountGhs, currency: p.currency,
+    status: p.status, paidAt: p.paidAt || null, walletCreditedAt: p.walletCreditedAt || null, createdAt: p.createdAt,
+    createdBy: p.createdBy, checkoutUrl: p.status === 'pending' ? p.checkoutUrl : null
+  };
+}
+
+async function handleAdminSmsBuy({ request, env, db, fetchImpl }) {
+  const { admin, user } = await requireAdmin(request, env, db, fetchImpl);
+  const body = await readJson(request);
+  if (!smsConfigured(env)) throw new HttpError(503, 'SMS is not set up yet.', { code: 'sms_unavailable' });
+  const requestId = typeof body.requestId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(body.requestId) ? body.requestId : '';
+  if (!requestId) throw new HttpError(400, 'Missing request id');
+  await rateLimit(db, 'sms-buy', user.uid, 20, 60 * 60 * 1000);
+  let pricing;
+  try { pricing = await getPricing(env, fetchImpl); } catch (e) { throw smsHttpError(e); }
+
+  let pkg = null;
+  let units;
+  let amount;
+  if (body.packageId) {
+    pkg = pricing.packages.find(p => p.id === body.packageId);
+    if (!pkg) throw new HttpError(400, 'That package is no longer available. Refresh and choose again.');
+    units = pkg.units;
+    amount = pkg.priceGhs;
+  } else {
+    units = Number(body.units);
+    if (!Number.isInteger(units) || units < pricing.minUnits || units > pricing.maxUnits) {
+      throw new HttpError(400, `Enter a whole number of units between ${pricing.minUnits.toLocaleString()} and ${pricing.maxUnits.toLocaleString()}`);
+    }
+    if (!pricing.unitPriceGhs) throw new HttpError(400, 'Custom amounts are not available. Choose a package.');
+    amount = Math.round(units * pricing.unitPriceGhs * 100) / 100;
+  }
+  const email = cleanText(body.email, 254) || cleanText(admin.email || user.email, 254);
+  if (!isValidEmail(email)) throw new HttpError(400, 'Enter a valid email address for the receipt');
+  const method = ['mobile_money', 'card'].includes(body.method) ? body.method : undefined;
+  const origin = new URL(request.url);
+  const returnBase = siteUrl(env.ADMIN_SITE_URL) || (origin.protocol === 'https:' ? origin.origin : '');
+
+  const payload = pkg ? { packageId: pkg.id } : { units };
+  payload.email = email;
+  if (method) payload.method = method;
+  if (returnBase) payload.callbackUrl = `${returnBase}/?tab=sms&payment=return`;
+  let res;
+  try {
+    res = await smsRequest(env, 'POST', '/v1/payments', { body: payload, idempotencyKey: `myf-pay-${requestId}`, fetchImpl });
+  } catch (e) {
+    throw smsHttpError(e);
+  }
+  const p = res?.payment || {};
+  const checkoutUrl = typeof res?.checkoutUrl === 'string' ? res.checkoutUrl : '';
+  if (!PAYMENT_REF.test(String(p.reference || '')) || !/^https:\/\/[^\s"'<>]+$/.test(checkoutUrl)) {
+    console.error('[api] unexpected payment response');
+    throw new HttpError(502, 'The payment could not be started. Please try again.');
+  }
+  const now = new Date().toISOString();
+  const record = {
+    reference: p.reference,
+    packageId: pkg?.id || null,
+    packageName: pkg?.name || null,
+    units: Number(p.units) || units,
+    amountGhs: Number(p.amountGhs) || amount,
+    currency: cleanText(p.currency, 8) || pricing.currency,
+    status: cleanText(p.status, 30) || 'pending',
+    checkoutUrl,
+    receiptEmail: email,
+    paidAt: p.paidAt || null,
+    walletCreditedAt: p.walletCreditedAt || null,
+    createdAt: now,
+    updatedAt: now,
+    createdBy: cleanText(admin.email || user.email || 'Admin', 254),
+    createdByUid: user.uid,
+    branchId: admin.role === 'branch_admin' ? admin.branchId : null
+  };
+  await db.set(`smsPayments/${p.reference}`, record);
+  return json({ ok: true, checkoutUrl, payment: paymentView(record) }, 201);
+}
+
+async function refreshPayment({ env, db, fetchImpl }, record) {
+  let data;
+  try {
+    data = await smsRequest(env, 'GET', `/v1/payments/${encodeURIComponent(record.reference)}`, { fetchImpl });
+  } catch (e) {
+    throw smsHttpError(e);
+  }
+  const p = data?.payment || data || {};
+  const update = {
+    status: cleanText(p.status, 30) || record.status,
+    paidAt: p.paidAt || record.paidAt || null,
+    walletCreditedAt: p.walletCreditedAt || record.walletCreditedAt || null,
+    updatedAt: new Date().toISOString()
+  };
+  await db.update(`smsPayments/${record.reference}`, update);
+  return { ...record, ...update };
+}
+
+async function handleAdminSmsPayment({ request, env, db, fetchImpl }) {
+  const { admin, user } = await requireAdmin(request, env, db, fetchImpl);
+  const body = await readJson(request);
+  const ref = typeof body.reference === 'string' && PAYMENT_REF.test(body.reference) ? body.reference : '';
+  const record = ref ? await db.get(`smsPayments/${ref}`) : null;
+  if (!record || (admin.role !== 'super_admin' && record.createdByUid !== user.uid)) throw new HttpError(404, 'Payment not found');
+  if (!smsConfigured(env)) throw new HttpError(503, 'SMS is not set up yet.', { code: 'sms_unavailable' });
+  const updated = await refreshPayment({ env, db, fetchImpl }, record);
+  return json({ ok: true, payment: paymentView(updated) });
+}
+
+async function handleAdminSmsPayments({ request, env, db, fetchImpl }) {
+  const { admin, user } = await requireAdmin(request, env, db, fetchImpl);
+  const rows = admin.role === 'super_admin'
+    ? await db.query('smsPayments', [], 300)
+    : await db.query('smsPayments', [['createdByUid', '==', user.uid]], 300);
+  rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  const list = rows.slice(0, 20);
+  // Re-check a few recent unpaid ones so a finished checkout shows up without a click.
+  if (smsConfigured(env)) {
+    const recent = list.filter(p => p.status === 'pending' && Date.now() - Date.parse(p.createdAt) < 2 * 86400000).slice(0, 3);
+    for (const p of recent) {
+      try { Object.assign(p, await refreshPayment({ env, db, fetchImpl }, p)); } catch { /* keep old status */ }
+    }
+  }
+  return json({ ok: true, payments: list.map(paymentView) });
+}
+
+// ----- scheduled & repeating messages -----
+// The provider only supports one-off scheduled sends, so each schedule keeps its next few
+// occurrences booked with ProfJero (POST /v1/sms/send with scheduleAt). Bookings are topped up
+// whenever the SMS page is opened and by a background job that runs alongside normal API traffic.
+const SCHEDULE_DAY = 86400000;
+const SCHEDULE_HORIZON_MS = 35 * SCHEDULE_DAY;
+const SCHEDULE_MAX_BOOKED = 5;
+const SCHEDULE_REBOOK_AFTER_MS = 14 * SCHEDULE_DAY; // refresh the recipient list of far-off bookings
+const SCHEDULE_LEAD_MS = 2 * 60 * 1000;
+const MAX_SCHEDULES = 200;
+
+function canSeeSchedule(admin, s) {
+  return admin.role === 'super_admin' || (s && s.branchId === admin.branchId);
+}
+
+function historyIdFor(s, atMs) {
+  return `sch-${s.id}-v${s.version}-${atMs}`;
+}
+
+async function cancelBooking({ env, db, fetchImpl }, s, b) {
+  if (b.campaignId) {
+    try {
+      await cancelSmsCampaign(env, b.campaignId, fetchImpl);
+    } catch (e) {
+      if (![404, 409].includes(e.status)) console.error('[api] could not cancel scheduled SMS:', e.status, e.message);
+    }
+  }
+  try {
+    await db.update(`smsBatches/${b.historyId || historyIdFor(s, Date.parse(b.at))}`, { status: 'cancelled', updatedAt: new Date().toISOString() });
+  } catch { /* no history entry */ }
+}
+
+/** Books upcoming occurrences, drops passed or unwanted ones. Returns the updated schedule. */
+export async function syncSchedule(ctx, s, now = Date.now()) {
+  const { env, db, fetchImpl } = ctx;
+  const regen = s.regen && typeof s.regen === 'object' ? { ...s.regen } : {};
+  let sentCount = Number(s.sentCount) || 0;
+  let lastSentAt = s.lastSentAt || null;
+  const pending = [];
+  for (const b of Array.isArray(s.bookings) ? s.bookings : []) {
+    if (Date.parse(b.at) <= now) { sentCount++; lastSentAt = b.at; } else pending.push(b);
+  }
+  const desired = s.active
+    ? upcomingOccurrences(
+      { startMs: Date.parse(s.startAt), repeat: s.repeat, endMs: s.endAt ? Date.parse(s.endAt) : null },
+      { after: now + SCHEDULE_LEAD_MS, until: now + SCHEDULE_HORIZON_MS, max: SCHEDULE_MAX_BOOKED }
+    ).map(t => new Date(t).toISOString())
+    : [];
+  const wanted = new Set(desired);
+  const bookings = [];
+  for (const b of pending) {
+    const stale = Date.parse(b.bookedAt) < now - SCHEDULE_REBOOK_AFTER_MS && Date.parse(b.at) - now > 3 * SCHEDULE_DAY;
+    if (wanted.has(b.at) && !stale) { bookings.push(b); continue; }
+    await cancelBooking(ctx, s, b);
+    const k = String(Date.parse(b.at));
+    regen[k] = (Number(regen[k]) || 0) + 1;
+  }
+  const have = new Set(bookings.map(b => b.at));
+  const toBook = desired.filter(at => !have.has(at));
+  let lastError = null;
+  if (toBook.length && !smsConfigured(env)) lastError = 'SMS is not set up';
+  else if (toBook.length) {
+    let audience = null;
+    try {
+      audience = await resolveAudience(db, s.scope || { role: 'super_admin' }, s.audience);
+      if (!audience.recipients.length) lastError = 'No recipients with a valid phone number';
+    } catch (e) {
+      lastError = e.message;
+    }
+    for (const at of toBook) {
+      if (lastError) break;
+      const atMs = Date.parse(at);
+      try {
+        const res = await sendSms(env, {
+          senderId: s.senderId, message: s.message, recipients: audience.recipients, scheduleAt: at,
+          idempotencyKey: `myf-sch-${s.id}-v${s.version}-${atMs}-g${Number(regen[String(atMs)]) || 0}`
+        }, fetchImpl);
+        const historyId = historyIdFor(s, atMs);
+        bookings.push({
+          at, campaignId: res?.campaign?.id || null, recipients: audience.recipients.length,
+          units: res?.campaign?.estimate?.units ?? null, bookedAt: new Date(now).toISOString(), historyId
+        });
+        await logSms(db, {
+          id: historyId, kind: 'scheduled', message: s.message, senderId: s.senderId,
+          audience: `${s.name} · ${audience.label}`, recipients: audience.recipients.length, skipped: audience.skipped,
+          scheduled: true, scheduleAt: at, campaignId: res?.campaign?.id || null, status: 'scheduled',
+          unitsReserved: res?.campaign?.estimate?.units ?? null, branchId: s.branchId || null, sentBy: s.createdBy || 'Schedule'
+        });
+      } catch (e) {
+        lastError = smsHttpError(e).message;
+      }
+    }
+  }
+  bookings.sort((a, b) => a.at.localeCompare(b.at));
+  const update = {
+    bookings, regen, sentCount, lastSentAt, lastError,
+    nextAt: bookings[0]?.at || desired[0] || null,
+    lastSyncAt: new Date(now).toISOString()
+  };
+  await db.update(`smsSchedules/${s.id}`, update);
+  return { ...s, ...update };
+}
+
+function scheduleView(s) {
+  const { regen, scope, ...rest } = s;
+  return rest;
+}
+
+async function readScheduleInput(ctx, body, admin) {
+  const { env, db, fetchImpl } = ctx;
+  const name = cleanText(body.name, 80);
+  if (!name) throw new HttpError(400, 'Give the schedule a name, e.g. "Christmas greeting"');
+  const message = cleanSmsMessage(body.message);
+  if (!message) throw new HttpError(400, 'Write a message first');
+  if (message.length > MAX_SMS_LENGTH) throw new HttpError(400, `Messages can be at most ${MAX_SMS_LENGTH} characters`);
+  const unknown = unknownPlaceholders(message);
+  if (unknown.length) throw new HttpError(400, `Unknown field: ${unknown.map(f => `{${f}}`).join(', ')}. You can use ${SMS_FIELDS.map(f => `{${f}}`).join(', ')}.`);
+  const repeat = REPEATS.includes(body.repeat) ? body.repeat : null;
+  if (!repeat) throw new HttpError(400, 'Choose how often to send');
+  const startMs = Date.parse(body.startAt);
+  if (!Number.isFinite(startMs)) throw new HttpError(400, 'Choose the date and time of the first message');
+  if (startMs > Date.now() + 2 * 366 * SCHEDULE_DAY) throw new HttpError(400, 'The first message must be within 2 years');
+  let endMs = null;
+  if (body.endAt) {
+    endMs = Date.parse(body.endAt);
+    if (!Number.isFinite(endMs) || endMs < startMs) throw new HttpError(400, 'The end date must be after the first message');
+  }
+  if (!upcomingOccurrences({ startMs, repeat, endMs }, { after: Date.now() + SCHEDULE_LEAD_MS, max: 1 }).length) {
+    throw new HttpError(400, repeat === 'none' ? 'Choose a time at least a few minutes from now' : 'This schedule has no future send date');
+  }
+  const settings = await getSmsSettings(db);
+  const senderId = await chooseSender(env, settings, typeof body.senderId === 'string' ? body.senderId.trim() : '', fetchImpl);
+  const a = body.audience && typeof body.audience === 'object' ? body.audience : {};
+  const audience = { type: ['all', 'branch', 'members', 'numbers'].includes(a.type) ? a.type : 'all' };
+  if (audience.type === 'branch') audience.branchId = typeof a.branchId === 'string' ? a.branchId : '';
+  if (audience.type === 'members') audience.memberIds = Array.isArray(a.memberIds) ? a.memberIds.filter(id => typeof id === 'string').slice(0, 1001) : [];
+  if (MEMBER_TYPES.includes(a.memberType) && audience.type !== 'members' && audience.type !== 'numbers') audience.memberType = a.memberType;
+  audience.numbers = customNumbers(a.numbers);
+  const scope = { role: admin.role, branchId: admin.role === 'branch_admin' ? admin.branchId : null };
+  const resolved = await resolveAudience(db, scope, audience); // validates and counts
+  if (!resolved.recipients.length) throw new HttpError(400, 'No one to send to: no approved members with a valid phone number match, and no other numbers were entered');
+  return {
+    name, message, repeat, senderId, audience, scope, audienceLabel: resolved.label, recipients: resolved.recipients.length,
+    startAt: new Date(startMs).toISOString(), endAt: endMs ? new Date(endMs).toISOString() : null
+  };
+}
+
+async function handleAdminSmsSchedules({ request, env, db, fetchImpl }) {
+  const { admin } = await requireAdmin(request, env, db, fetchImpl);
+  const rows = admin.role === 'super_admin'
+    ? await db.query('smsSchedules', [], MAX_SCHEDULES)
+    : await db.query('smsSchedules', [['branchId', '==', admin.branchId]], MAX_SCHEDULES);
+  const ctx = { env, db, fetchImpl };
+  const now = Date.now();
+  let synced = 0;
+  const out = [];
+  for (const s of rows) {
+    const due = s.active && (!s.lastSyncAt || now - Date.parse(s.lastSyncAt) > 60 * 60 * 1000
+      || (s.bookings || []).some(b => Date.parse(b.at) <= now) || !(s.bookings || []).length);
+    if (due && synced < 10) {
+      synced++;
+      try { out.push(await syncSchedule(ctx, s, now)); continue; } catch (e) { console.error('[api] schedule sync failed:', e.message); }
+    }
+    out.push(s);
+  }
+  out.sort((a, b) => (b.active - a.active) || String(a.nextAt || '9999').localeCompare(String(b.nextAt || '9999')));
+  return json({ ok: true, schedules: out.map(scheduleView) });
+}
+
+async function handleAdminSmsScheduleSave({ request, env, db, fetchImpl }) {
+  const { admin, user } = await requireAdmin(request, env, db, fetchImpl);
+  const body = await readJson(request, 96 * 1024);
+  if (!smsConfigured(env)) throw new HttpError(503, 'SMS is not set up yet.', { code: 'sms_unavailable' });
+  await rateLimit(db, 'sms-schedule', user.uid, 60, 60 * 60 * 1000);
+  const ctx = { env, db, fetchImpl };
+  let existing = null;
+  if (body.id) {
+    if (typeof body.id !== 'string' || !ID_RE.test(body.id)) throw new HttpError(400, 'Invalid schedule');
+    existing = await db.get(`smsSchedules/${body.id}`);
+    if (!existing || !canSeeSchedule(admin, existing)) throw new HttpError(404, 'Schedule not found');
+  } else {
+    const count = (await db.query('smsSchedules', [], MAX_SCHEDULES + 1)).length;
+    if (count >= MAX_SCHEDULES) throw new HttpError(400, `You can have at most ${MAX_SCHEDULES} schedules. Delete old ones first.`);
+  }
+  const input = await readScheduleInput(ctx, body, admin);
+  if (existing) {
+    for (const b of existing.bookings || []) if (Date.parse(b.at) > Date.now()) await cancelBooking(ctx, existing, b);
+  }
+  const id = existing?.id || `s${randomId(12)}`;
+  const now = new Date().toISOString();
+  const doc = {
+    ...input,
+    id,
+    version: (Number(existing?.version) || 0) + 1,
+    active: body.active !== false,
+    bookings: [],
+    regen: {},
+    sentCount: Number(existing?.sentCount) || 0,
+    lastSentAt: existing?.lastSentAt || null,
+    lastError: null,
+    nextAt: null,
+    branchId: existing ? existing.branchId ?? null : (admin.role === 'branch_admin' ? admin.branchId : null),
+    createdAt: existing?.createdAt || now,
+    createdBy: existing?.createdBy || cleanText(admin.email || user.email || 'Admin', 254),
+    updatedAt: now,
+    updatedBy: cleanText(admin.email || user.email || 'Admin', 254)
+  };
+  await db.set(`smsSchedules/${id}`, doc);
+  const saved = await syncSchedule(ctx, doc);
+  return json({ ok: true, schedule: scheduleView(saved) }, existing ? 200 : 201);
+}
+
+async function loadSchedule(request, env, db, fetchImpl) {
+  const { admin } = await requireAdmin(request, env, db, fetchImpl);
+  const body = await readJson(request);
+  const id = typeof body.id === 'string' && ID_RE.test(body.id) ? body.id : '';
+  const s = id ? await db.get(`smsSchedules/${id}`) : null;
+  if (!s || !canSeeSchedule(admin, s)) throw new HttpError(404, 'Schedule not found');
+  return { admin, body, s };
+}
+
+async function handleAdminSmsScheduleToggle({ request, env, db, fetchImpl }) {
+  const { body, s } = await loadSchedule(request, env, db, fetchImpl);
+  const active = body.active === true;
+  await db.update(`smsSchedules/${s.id}`, { active, updatedAt: new Date().toISOString() });
+  const saved = await syncSchedule({ env, db, fetchImpl }, { ...s, active });
+  return json({ ok: true, schedule: scheduleView(saved) });
+}
+
+async function handleAdminSmsScheduleDelete({ request, env, db, fetchImpl }) {
+  const { s } = await loadSchedule(request, env, db, fetchImpl);
+  const ctx = { env, db, fetchImpl };
+  for (const b of s.bookings || []) if (Date.parse(b.at) > Date.now()) await cancelBooking(ctx, s, b);
+  await db.delete(`smsSchedules/${s.id}`);
+  return json({ ok: true });
+}
+
+// ----- background jobs (run alongside normal API traffic, at most every few hours) -----
+const JOBS_PATH = 'smsSettings/jobs';
+const SCHEDULE_SYNC_EVERY_MS = 3 * 60 * 60 * 1000;
+let lastBackgroundCheck = 0;
+
+export function __resetBackground() {
+  lastBackgroundCheck = 0;
+}
+
+/** Older announcements/devotionals get a publishAt so the new visibility rule keeps showing them. */
+async function migrateContent(db) {
+  let changed = 0;
+  for (const col of ['announcements', 'devotionals']) {
+    const docs = await db.query(col, [], 2000);
+    const writes = [];
+    for (const d of docs) {
+      if ('publishAt' in d) continue;
+      const when = Date.parse(col === 'announcements' ? (d.createdAt || d.updatedAt) : d.date);
+      const publishAt = d.published === false ? null : new Date(Number.isFinite(when) ? when : Date.now());
+      const data = { publishAt };
+      if (col === 'devotionals' && Number.isFinite(when) && !d.day) data.day = dayKey(when);
+      writes.push({ type: 'update', path: `${col}/${d.id}`, data, mustExist: true });
+    }
+    for (let i = 0; i < writes.length; i += 200) await db.commit(writes.slice(i, i + 200));
+    changed += writes.length;
+  }
+  return changed;
+}
+
+export async function runBackgroundJobs(env, fetchImpl = fetch, now = Date.now()) {
+  const db = new Firestore(env, fetchImpl);
+  const jobs = (await db.get(JOBS_PATH)) || {};
+  const next = { ...jobs };
+  delete next.id;
+  delete next.name;
+  let dirty = false;
+  if (!jobs.contentMigratedV1) {
+    await migrateContent(db);
+    next.contentMigratedV1 = new Date(now).toISOString();
+    dirty = true;
+  }
+  if (smsConfigured(env) && (!jobs.schedulesSyncedAt || now - Date.parse(jobs.schedulesSyncedAt) > SCHEDULE_SYNC_EVERY_MS)) {
+    next.schedulesSyncedAt = new Date(now).toISOString();
+    await db.set(JOBS_PATH, next); // claim the run first so parallel requests skip it
+    dirty = false;
+    const ctx = { env, db, fetchImpl };
+    for (const s of await db.query('smsSchedules', [['active', '==', true]], MAX_SCHEDULES)) {
+      try { await syncSchedule(ctx, s, now); } catch (e) { console.error('[api] schedule sync failed:', e.message); }
+    }
+  }
+  if (dirty) await db.set(JOBS_PATH, next);
+}
+
+function startBackgroundJobs(env, fetchImpl, waitUntil) {
+  if (!waitUntil || !env.FIREBASE_SERVICE_ACCOUNT) return;
+  const now = Date.now();
+  if (now - lastBackgroundCheck < 10 * 60 * 1000) return;
+  lastBackgroundCheck = now;
+  waitUntil(runBackgroundJobs(env, fetchImpl, now).catch(e => console.error('[api] background job failed:', e && e.message)));
+}
+
 const routes = {
   'GET /api/health': handleHealth,
   'POST /api/register': handleRegister,
@@ -1193,11 +1691,20 @@ const routes = {
   'POST /api/admin/sms/settings': handleAdminSmsSettingsSave,
   'POST /api/admin/admins/create': handleAdminCreate,
   'POST /api/admin/admins/reset-password': handleAdminResetPassword,
-  'POST /api/admin/admins/remove': handleAdminRemove
+  'POST /api/admin/admins/remove': handleAdminRemove,
+  'GET /api/admin/sms/pricing': handleAdminSmsPricing,
+  'POST /api/admin/sms/buy': handleAdminSmsBuy,
+  'POST /api/admin/sms/payment': handleAdminSmsPayment,
+  'GET /api/admin/sms/payments': handleAdminSmsPayments,
+  'GET /api/admin/sms/schedules': handleAdminSmsSchedules,
+  'POST /api/admin/sms/schedules/save': handleAdminSmsScheduleSave,
+  'POST /api/admin/sms/schedules/toggle': handleAdminSmsScheduleToggle,
+  'POST /api/admin/sms/schedules/delete': handleAdminSmsScheduleDelete
 };
 
-export async function handle(request, env = {}, { fetchImpl = fetch } = {}) {
+export async function handle(request, env = {}, { fetchImpl = fetch, waitUntil = null } = {}) {
   const url = new URL(request.url);
+  if (path0(url) !== '/api/health') startBackgroundJobs(env, fetchImpl, waitUntil);
   const path = url.pathname.replace(/\/+$/, '') || '/';
   const handler = routes[`${request.method} ${path}`];
   try {
@@ -1221,5 +1728,9 @@ export async function handle(request, env = {}, { fetchImpl = fetch } = {}) {
 
 /** Cloudflare Pages Functions entry point. */
 export async function onRequest(context) {
-  return handle(context.request, context.env);
+  return handle(context.request, context.env, { waitUntil: p => context.waitUntil(p) });
+}
+
+function path0(url) {
+  return url.pathname.replace(/\/+$/, '') || '/';
 }
