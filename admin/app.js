@@ -182,7 +182,28 @@ function showToast(message, type = 'success') {
     setTimeout(() => toast.remove(), 3000);
 }
 
+const TAB_KEY = 'myfAdminTab';
+function rememberTab(tab) {
+    try { localStorage.setItem(TAB_KEY, tab); } catch { /* storage unavailable */ }
+}
+/** Re-opens the tab the admin was on before refreshing (if they may see it). */
+function restoreTab() {
+    let tab = null;
+    try { tab = localStorage.getItem(TAB_KEY); } catch { /* storage unavailable */ }
+    const superOnly = ['branches', 'admins'];
+    const el = tab && document.querySelector(`.nav-item[data-tab="${CSS.escape(tab)}"]`);
+    if (!el || (superOnly.includes(tab) && currentUserData?.role !== 'super_admin')) return;
+    activeTab = tab;
+    document.querySelectorAll('.nav-item').forEach(item => item.classList.toggle('active', item === el));
+    const span = el.querySelector('span');
+    document.getElementById('pageTitle').innerHTML = span ? span.innerHTML : 'Dashboard';
+}
+function endBoot() {
+    document.documentElement.classList.remove('booting');
+}
+
 function showDashboard() {
+    endBoot();
     const loginContainer = document.getElementById('loginContainer');
     const dashboardContainer = document.getElementById('dashboardContainer');
     if (loginContainer) loginContainer.style.display = 'none';
@@ -191,6 +212,7 @@ function showDashboard() {
 }
 
 function hideDashboard() {
+    endBoot();
     const loginContainer = document.getElementById('loginContainer');
     const dashboardContainer = document.getElementById('dashboardContainer');
     if (loginContainer) loginContainer.style.display = 'flex';
@@ -2804,7 +2826,8 @@ async function loadCurrentUserData(uid) {
         setupDevotionalsListener();
         setupPinResetRequestsListener();
         
-        // Load initial tab
+        // Load initial tab (the one open before a refresh, if any)
+        restoreTab();
         loadTabContent();
         
         return true;
@@ -2923,6 +2946,7 @@ async function initApp() {
         el.addEventListener('click', (e) => {
             e.preventDefault();
             activeTab = el.dataset.tab;
+            rememberTab(activeTab);
             const span = el.querySelector('span');
             document.getElementById('pageTitle').innerHTML = span ? span.innerHTML : 'Dashboard';
             document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
@@ -2957,7 +2981,8 @@ async function initApp() {
         }
     });
     
-    document.getElementById('logoutBtn')?.addEventListener('click', async () => { 
+ document.getElementById('logoutBtn')?.addEventListener('click', async () => { 
+        rememberTab('members');
         await signOut(auth); 
         window.location.reload(); 
     });
@@ -2973,7 +2998,10 @@ onAuthStateChanged(auth, async (user) => {
         if (success && currentUserData) {
             showDashboard();
         } else if (auth.currentUser) {
+            hideDashboard();
             showToast("Could not load your admin profile. Check your connection and refresh.", 'error');
+        } else {
+            hideDashboard();
         }
     } else {
         currentUser = null;
@@ -2985,6 +3013,8 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 initApp();
+// Never leave the splash up forever (e.g. offline on first load).
+setTimeout(() => { if (document.documentElement.classList.contains('booting')) hideDashboard(); }, 10000);
 // ==================== SMS (ProfJero Connect) ====================
 // All SMS goes through the server API (/api/admin/...), which holds the ProfJero key
 // and looks up members' phone numbers itself — the browser never sees the key.

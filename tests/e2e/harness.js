@@ -1,6 +1,7 @@
 // End-to-end harness: serves a site folder + /api (the real router) and drives it with Playwright.
 // Requires the Firestore + Auth emulators (see "test:e2e" in package.json).
 import http from 'node:http';
+import { spawn } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,8 +32,35 @@ const TYPES = {
   '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon', '.svg': 'image/svg+xml'
 };
 
-export function startServer(siteDir) {
+// E2E_RUNTIME=workerd runs /api inside Cloudflare's real Workers runtime (wrangler pages dev),
+// which catches runtime-only bugs (e.g. "Illegal invocation") that Node does not.
+const USE_WORKERD = process.env.E2E_RUNTIME === 'workerd';
+
+async function startWorkerd(siteDir) {
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const args = ['wrangler', 'pages', 'dev', '.', '--port', String(port), '--ip', '127.0.0.1', '--compatibility-date=2026-05-15', '--show-interactive-dev-session=false'];
+  for (const [k, v] of Object.entries(apiEnv)) args.push('--binding', `${k}=${v}`);
+  const child = spawn('npx', args, { cwd: join(ROOT, siteDir), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NO_COLOR: '1' }, detached: true });
+  // npx -> wrangler -> workerd: kill the whole process group, or the test run never exits.
+  child.stop = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ } };
+  process.once('exit', child.stop);
+  let log = '';
+  child.stdout.on('data', d => { log += d; if (/\[api\]|ERROR|Illegal/.test(String(d))) process.stdout.write(`[workerd ${siteDir}] ${d}`); });
+  child.stderr.on('data', d => { log += d; });
+  for (let i = 0; i < 120; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/api/health`);
+      if (r.ok) return { child, origin: `http://127.0.0.1:${port}` };
+    } catch { /* starting */ }
+    await new Promise(r => setTimeout(r, 500));
+  }
+  child.stop();
+  throw new Error(`wrangler pages dev did not start for ${siteDir}:\n${log.slice(-2000)}`);
+}
+
+export async function startServer(siteDir) {
   const base = join(ROOT, siteDir);
+  const workerd = USE_WORKERD ? await startWorkerd(siteDir) : null;
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
@@ -44,8 +72,16 @@ export function startServer(siteDir) {
         const request = new Request(`http://${req.headers.host}${req.url}`, {
           method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(chunks)
         });
-        const response = await handle(request, apiEnv);
-        res.writeHead(response.status, Object.fromEntries(response.headers));
+        let response;
+        if (workerd) {
+          // Forward to the Workers runtime, keeping the browser's Origin so the same-origin check applies.
+          const fwd = new Headers(headers);
+          if (headers.get('origin')) fwd.set('origin', workerd.origin);
+          response = await fetch(`${workerd.origin}${req.url}`, { method: req.method, headers: fwd, body: request.body ? Buffer.concat(chunks) : undefined });
+        } else {
+          response = await handle(request, apiEnv);
+        }
+        res.writeHead(response.status, Object.fromEntries([...response.headers].filter(([k]) => k !== 'content-encoding' && k !== 'content-length')));
         res.end(Buffer.from(await response.arrayBuffer()));
         return;
       }
@@ -62,7 +98,8 @@ export function startServer(siteDir) {
     }
   });
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => {
-    resolve({ server, url: `http://127.0.0.1:${server.address().port}` });
+    if (workerd) server.on('close', () => workerd.child.stop());
+    resolve({ server, url: `http://127.0.0.1:${server.address().port}`, workerd });
   }));
 }
 

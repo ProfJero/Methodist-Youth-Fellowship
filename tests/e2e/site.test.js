@@ -19,6 +19,8 @@ before(async () => {
 });
 after(async () => {
   await browser?.close();
+  members?.workerd?.child.stop();
+  admin?.workerd?.child.stop();
   members?.server.close();
   admin?.server.close();
   sms.close();
@@ -452,4 +454,34 @@ test('self-service PIN reset stops after 3 times and goes to an admin instead', 
   await adminPage.click('.nav-item[data-tab="pinresetrequests"]');
   await adminPage.waitForSelector('text=Used 3/3 self-resets');
   await adminPage.context().close();
+});
+
+test('admin stays signed in on refresh: no login-form flash, same tab reopens; logout returns to login', async () => {
+  await createAdmin('boss@example.com', 'password123', { role: 'super_admin', email: 'boss@example.com', fullName: 'Boss' });
+  const page = await adminLogin();
+  await page.click('.nav-item[data-tab="sms"]');
+  await page.waitForSelector('#smsForm');
+  // Record whether the login form is ever visible while the page reloads.
+  await page.context().addInitScript(() => {
+    window.__loginFlash = false;
+    const iv = setInterval(() => {
+      const el = document.getElementById('loginContainer');
+      if (el && getComputedStyle(el).display !== 'none' && el.offsetHeight > 0) window.__loginFlash = true;
+      if (document.getElementById('dashboardContainer')?.offsetHeight > 0) clearInterval(iv);
+    }, 5);
+  });
+  await page.reload();
+  await page.waitForSelector('#dashboardContainer', { state: 'visible' });
+  await page.waitForSelector('#smsForm');
+  assert.equal(await page.evaluate(() => window.__loginFlash), false, 'login form flashed during refresh');
+  assert.equal(await page.getAttribute('.nav-item.active', 'data-tab'), 'sms');
+  assert.match(await page.textContent('#pageTitle'), /SMS/);
+
+  await page.click('#logoutBtn');
+  await page.waitForSelector('#loginContainer', { state: 'visible' });
+  await page.reload();
+  await page.waitForSelector('#loginContainer', { state: 'visible' });
+  assert.ok(!(await page.isVisible('#dashboardContainer')));
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
 });
