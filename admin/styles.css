@@ -2403,3 +2403,40 @@ button, .btn-gold, .btn-outline, .action-btn { min-height: 36px; }
 .pin-choice-btn span { display: flex; flex-direction: column; gap: .2rem; }
 .pin-choice-btn small { opacity: .75; }
 @media (max-width: 1024px) { .sms-layout { grid-template-columns: 1fr; } }
+
+/* ==================== Modal layout fix ====================
+   Header and footer always visible; only the body scrolls (the "Register New Member"
+   form used to push Save/Cancel below the visible area). */
+.modal-overlay { padding: max(0.75rem, env(safe-area-inset-top)) 0.75rem max(0.75rem, env(safe-area-inset-bottom)); }
+.modal-container {
+    display: flex !important;
+    flex-direction: column;
+    max-height: calc(100vh - 1.5rem) !important;
+    max-height: calc(100dvh - 1.5rem) !important;
+    overflow: hidden !important;
+}
+.modal-container > form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.modal-container .modal-body { flex: 1 1 auto; min-height: 0; max-height: none !important; overflow-y: auto; }
+.modal-container .modal-header,
+.modal-container .modal-footer { flex-shrink: 0; }
+.modal-container .modal-footer { flex-wrap: wrap; }
+@media (max-width: 480px) {
+    .modal-container .modal-footer > button { flex: 1 1 auto; justify-content: center; }
+}
+.sms-stat-sub { font-size: .75rem; color: var(--gray); overflow-wrap: anywhere; }
+.sms-kind { display: block; font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; color: var(--gray); margin-bottom: .2rem; }
+.sms-templates { margin-top: 1.25rem; }
+.sms-help { font-size: .85rem; margin: -.5rem 0 1rem; }
+.sms-tpl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.sms-tpl { border: 1px solid var(--border); border-radius: 16px; padding: 1rem; min-width: 0; }
+.sms-tpl p { font-size: .8rem; margin: .25rem 0 .5rem; }
+.sms-tpl-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; color: var(--blue); }
+.sms-switch { display: inline-flex; gap: .35rem; align-items: center; font-size: .8rem; color: var(--gray); cursor: pointer; }
+.tpl-error { color: var(--red); }
+.sms-tpl textarea:disabled, .sms-templates select:disabled { background: #f8f9fa; color: var(--gray); }
+.link-btn { background: none; border: none; color: var(--blue); text-decoration: underline; cursor: pointer; font-size: .75rem; padding: 0; }
+@media (max-width: 480px) { .sms-tpl-grid { grid-template-columns: 1fr; } }
+.adm-note { font-size: .8rem; opacity: .8; margin-top: .5rem; line-height: 1.5; }
+.adm-error { margin-top: .75rem; padding: .6rem .8rem; border-radius: 10px; background: rgba(198, 40, 40, .15); color: #ff8a80; font-size: .85rem; }
+.form-group input.invalid, .form-group select.invalid { border-color: #e53935 !important; }
+.admin-password { font-family: ui-monospace, monospace; letter-spacing: .08em; }

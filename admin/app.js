@@ -1,11 +1,11 @@
 document.body.classList.add('loading');
 
 // Firebase Imports
-import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getFirestore, collection, addDoc, getDocs, query, where, orderBy, deleteDoc, doc, updateDoc, getDoc, setDoc, onSnapshot, writeBatch, limit, deleteField, connectFirestoreEmulator } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, sendPasswordResetEmail, createUserWithEmailAndPassword, inMemoryPersistence, setPersistence, connectAuthEmulator } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, sendPasswordResetEmail, connectAuthEmulator } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { hashPin } from "./js/pin.js";
-import { smsPages, unknownPlaceholders, renderSms, SMS_FIELDS, MAX_SMS_LENGTH } from "./js/sms.js";
+import { smsPages, unknownPlaceholders, renderSms, SMS_FIELDS, MAX_SMS_LENGTH, MAX_TEMPLATE_LENGTH, validateTemplate } from "./js/sms.js";
 
 // Firebase Config
 const firebaseConfig = {
@@ -317,7 +317,7 @@ async function loadAdmins() {
         const admins = [];
         usersSnapshot.forEach(doc => {
             const data = doc.data();
-            if (data.role === 'branch_admin') {
+            if (['branch_admin', 'super_admin'].includes(data.role)) {
                 admins.push({ id: doc.id, ...data });
             }
         });
@@ -975,6 +975,7 @@ async function bulkApproveMembers() {
         }
     }
     
+    notifyApprovedBySms(membersToApprove);
     selectedPendingMembers.clear();
     showToast(`✅ Approved ${successCount} member(s) successfully${errorCount > 0 ? ` (${errorCount} failed)` : ''}`, 
               errorCount > 0 ? 'warning' : 'success');
@@ -1139,7 +1140,7 @@ function renderPinResetRequestsPage() {
                         <tbody>
                             ${pendingRequests.map(req => `
                                 <tr class="pin-request-row" data-id="${req.id}">
-                                    <td><strong>${escapeHtml(req.requestedBy || req.memberName || '—')}</strong></td>
+                                    <td><strong>${escapeHtml(req.requestedBy || req.memberName || '—')}</strong>${req.requestedVia === 'self-service-limit' ? '<br><span class="status-badge status-pending" title="This member has used all their self-service PIN resets">Used 3/3 self-resets</span>' : ''}</td>
                                     <td><a href="tel:${escapeHtml(req.requestedPhone || req.memberPhone)}" class="phone-link">${escapeHtml(req.requestedPhone || req.memberPhone)}</a></td>
                                     <td>${escapeHtml(req.memberName || '—')}</td>
                                     <td>${req.createdAt ? new Date(req.createdAt).toLocaleString() : '—'}</td>
@@ -2147,17 +2148,29 @@ function openMemberModal(member = null) {
         
         try {
             if (!id) {
-                // New member - generate a random PIN
-                const newPin = generatePin();
                 data.createdAt = new Date().toISOString();
                 data.photoUrl = data.photoUrl || '';
                 
                 const docRef = await addDoc(collection(db, "members"), data);
-                await setDoc(doc(db, "memberSecrets", docRef.id), {
-                    pinHash: await hashPin(newPin),
-                    updatedAt: new Date().toISOString(),
-                    updatedBy: currentUser?.email || 'admin'
-                });
+                // Text a random PIN straight to the member when SMS is set up; otherwise show it once.
+                await loadSmsStatus();
+                let pinSent = null;
+                if (smsStatus?.configured) {
+                    try {
+                        pinSent = await adminApi('admin/pin-reset-sms', { memberId: docRef.id });
+                    } catch (e) {
+                        showToast(`The PIN could not be texted (${e.message}). It is shown on screen instead.`, 'warning');
+                    }
+                }
+                const newPin = pinSent ? null : generatePin();
+                if (newPin) {
+                    await setDoc(doc(db, "memberSecrets", docRef.id), {
+                        pinHash: await hashPin(newPin),
+                        updatedAt: new Date().toISOString(),
+                        updatedBy: currentUser?.email || 'admin'
+                    });
+                }
+                if (data.approvalStatus === 'approved') notifyApprovedBySms([docRef.id]);
                 
                 // Create notification for admin
                 await addDoc(collection(db, "notifications"), {
@@ -2169,12 +2182,17 @@ function openMemberModal(member = null) {
                     createdAt: new Date().toISOString()
                 });
                 
-                // Show PIN to admin
-                showToast(`✅ Member added successfully!`, 'success');
-                showPinModal(data.fullName, newPin);
+                if (newPin) {
+                    showToast(`✅ Member added successfully!`, 'success');
+                    showPinModal(data.fullName, newPin);
+                } else {
+                    showToast(`✅ Member added. Their PIN was sent by SMS to ${pinSent.phone}.`, 'success');
+                }
                 
             } else {
+                const before = membersList.find(m => m.id === id);
                 await updateDoc(doc(db, "members", id), data);
+                if (data.approvalStatus === 'approved' && before?.approvalStatus !== 'approved') notifyApprovedBySms([id]);
                 showToast("Member updated successfully!", 'success');
             }
             modal.remove();
@@ -2377,77 +2395,135 @@ async function renderBranchesTab() {
 }
 
 // ==================== ADMINS TAB - FIXED ====================
+/** Shows a generated password once (only used when it could not be sent by SMS). */
+function showPasswordOnce(title, email, password, note = '') {
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+        <div class="modal-container" style="max-width: 440px;">
+            <div class="modal-header"><h3><i class="fas fa-key"></i> ${escapeHtml(title)}</h3><button class="modal-close">&times;</button></div>
+            <div class="modal-body" style="text-align:center">
+                ${note ? `<p style="color:#e65100;font-size:.85rem;margin-bottom:1rem">${escapeHtml(note)}</p>` : ''}
+                <p style="opacity:.8">Password for <strong>${escapeHtml(email)}</strong></p>
+                <div class="pin-display"><span class="pin-number admin-password">${escapeHtml(password)}</span></div>
+                <p style="font-size:.8rem;opacity:.75;margin-top:.75rem">Shown only once. Give it to them privately; they should change it under Settings.</p>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn-gold modal-close-btn">Done</button></div>
+        </div>`;
+    document.body.appendChild(modal);
+    modal.querySelectorAll('.modal-close, .modal-close-btn').forEach(b => b.addEventListener('click', () => modal.remove()));
+}
+
 async function addBranchAdmin() {
-    if (branchesList.length === 0) { 
-        await loadBranches();
-        if (branchesList.length === 0) {
-            showToast("No branches available. Create a branch first.", 'error'); 
-            return; 
+    if (branchesList.length === 0) await loadBranches();
+    await loadSmsStatus();
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+        <div class="modal-container" style="max-width: 520px;">
+            <div class="modal-header"><h3><i class="fas fa-user-shield"></i> Add Admin</h3><button class="modal-close">&times;</button></div>
+            <form id="adminForm" novalidate>
+                <div class="modal-body">
+                    <div class="form-group"><label for="admName">Full name *</label><input id="admName" maxlength="100" required autocomplete="off"></div>
+                    <div class="form-group"><label for="admEmail">Email (used to log in) *</label><input id="admEmail" type="email" maxlength="254" required autocomplete="off"></div>
+                    <div class="form-group"><label for="admPhone">Phone number *</label><input id="admPhone" type="tel" maxlength="20" placeholder="0244123456" required autocomplete="off"></div>
+                    <div class="form-group"><label for="admRole">Role</label>
+                        <select id="admRole"><option value="branch_admin">Branch Admin (one branch)</option><option value="super_admin">Super Admin (everything)</option></select></div>
+                    <div class="form-group" id="admBranchGroup"><label for="admBranch">Branch *</label>
+                        <select id="admBranch">${branchesList.map(b => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join('') || '<option value="">Create a branch first</option>'}</select></div>
+                    <p class="adm-note"><i class="fas fa-info-circle"></i> A random password is created automatically${smsStatus?.configured ? ' and texted to the new admin with the "New admin account" message (SMS Messages → Automatic messages). You will not see it.' : '. SMS is not set up, so it will be shown to you once.'}</p>
+                    <div id="admError" class="adm-error" hidden></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="submit" class="btn-gold" id="admSave"><i class="fas fa-user-plus"></i> Create admin</button>
+                    <button type="button" class="btn-secondary modal-close-btn">Cancel</button>
+                </div>
+            </form>
+        </div>`;
+    document.body.appendChild(modal);
+    const close = () => modal.remove();
+    modal.querySelectorAll('.modal-close, .modal-close-btn').forEach(b => b.addEventListener('click', close));
+    const role = modal.querySelector('#admRole');
+    role.addEventListener('change', () => { modal.querySelector('#admBranchGroup').hidden = role.value !== 'branch_admin'; });
+    modal.querySelector('#admName').focus();
+    modal.querySelector('#adminForm').addEventListener('submit', async e => {
+        e.preventDefault();
+        const errBox = modal.querySelector('#admError');
+        errBox.hidden = true;
+        modal.querySelectorAll('.invalid').forEach(el => el.classList.remove('invalid'));
+        const body = {
+            fullName: modal.querySelector('#admName').value.trim(),
+            email: modal.querySelector('#admEmail').value.trim(),
+            phone: modal.querySelector('#admPhone').value.trim(),
+            role: role.value,
+            branchId: role.value === 'branch_admin' ? modal.querySelector('#admBranch').value : ''
+        };
+        const btn = modal.querySelector('#admSave');
+        btn.disabled = true;
+        try {
+            const res = await adminApi('admin/admins/create', body);
+            close();
+            if (res.delivered === 'sms') {
+                showToast(`✅ ${body.fullName} added. Login details sent by SMS to ${res.phone}.`, 'success');
+            } else {
+                showPasswordOnce('Admin created', body.email.toLowerCase(), res.password, res.smsError ? `The SMS could not be sent: ${res.smsError}` : '');
+            }
+            await loadAdmins();
+            renderAdminsTab();
+        } catch (err) {
+            const fieldMap = { fullName: '#admName', email: '#admEmail', phone: '#admPhone', branchId: '#admBranch' };
+            Object.keys(err.errors || {}).forEach(k => modal.querySelector(fieldMap[k])?.classList.add('invalid'));
+            errBox.textContent = err.errors ? Object.values(err.errors).join(' · ') : err.message;
+            errBox.hidden = false;
+            btn.disabled = false;
         }
-    }
-    
-    const email = prompt("Enter admin email address:");
-    if (!email) return;
-    
-    if (!email.match(/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/)) {
-        showToast("Please enter a valid email address", 'error');
-        return;
-    }
-    
-    const branchOptions = branchesList.map((b, i) => `${i + 1}. ${b.name}`).join('\n');
-    const branchChoice = prompt(`Select branch:\n${branchOptions}\n\nEnter branch number or name:`);
-    
-    let selectedBranch = branchesList.find(b => b.name.toLowerCase() === branchChoice?.toLowerCase());
-    if (!selectedBranch) {
-        const branchIndex = parseInt(branchChoice) - 1;
-        if (!isNaN(branchIndex) && branchesList[branchIndex]) {
-            selectedBranch = branchesList[branchIndex];
+    });
+}
+
+async function resetAdminPassword(admin) {
+    await loadSmsStatus();
+    const canSms = smsStatus?.configured && admin.phone;
+    const choice = await new Promise(resolve => {
+        const modal = document.createElement('div');
+        modal.className = 'modal-overlay';
+        modal.innerHTML = `
+            <div class="modal-container" style="max-width: 460px;">
+                <div class="modal-header"><h3><i class="fas fa-key"></i> Reset password</h3><button class="modal-close">&times;</button></div>
+                <div class="modal-body">
+                    <p>Reset the password for <strong>${escapeHtml(admin.fullName || admin.email)}</strong>?</p>
+                    <div class="pin-choice">
+                        <button type="button" class="pin-choice-btn" data-choice="sms" ${canSms ? '' : 'disabled'}>
+                            <i class="fas fa-comment-sms"></i>
+                            <span><strong>Text a new random password</strong><small>${canSms ? `Sent to ${escapeHtml(maskPhone(admin.phone))}. You won't see it.` : (smsStatus?.configured ? 'No phone number on this admin.' : 'SMS is not set up yet.')}</small></span>
+                        </button>
+                        <button type="button" class="pin-choice-btn" data-choice="email">
+                            <i class="fas fa-envelope"></i>
+                            <span><strong>Email a reset link</strong><small>Firebase sends a link to ${escapeHtml(admin.email)}.</small></span>
+                        </button>
+                    </div>
+                </div>
+            </div>`;
+        const done = v => { modal.remove(); resolve(v); };
+        modal.querySelector('.modal-close').addEventListener('click', () => done(null));
+        modal.addEventListener('click', e => { if (e.target === modal) done(null); });
+        modal.querySelectorAll('.pin-choice-btn').forEach(b => b.addEventListener('click', () => done(b.dataset.choice)));
+        document.body.appendChild(modal);
+    });
+    if (choice === 'email') {
+        try {
+            await sendPasswordResetEmail(auth, admin.email);
+            showToast('Password reset email sent to ' + admin.email);
+        } catch (e) {
+            showToast('Could not send the email: ' + e.message, 'error');
         }
-    }
-    
-    if (!selectedBranch) { 
-        showToast("Invalid branch selection", 'error'); 
-        return; 
-    }
-    
-    const tempPassword = prompt("Enter a temporary password for the new admin (min 8 characters):");
-    if (!tempPassword || tempPassword.length < 8) {
-        showToast("Password must be at least 8 characters", 'error');
-        return;
-    }
-    
-    // Create the account on a separate, in-memory Firebase app so the Super Admin stays signed in
-    // (the old flow signed the Super Admin out and asked for their password).
-    const secondary = initializeApp(firebaseConfig, `admin-create-${Date.now()}`);
-    const secondaryAuth = getAuth(secondary);
-    try {
-        await setPersistence(secondaryAuth, inMemoryPersistence);
-        const userCred = await createUserWithEmailAndPassword(secondaryAuth, email, tempPassword);
-        await setDoc(doc(db, "users", userCred.user.uid), {
-            email: email,
-            name: email.split('@')[0],
-            fullName: email.split('@')[0],
-            role: "branch_admin",
-            branchId: selectedBranch.id,
-            branchName: selectedBranch.name,
-            createdAt: new Date().toISOString(),
-            createdBy: currentUser?.email || ''
-        });
-        await signOut(secondaryAuth);
-        showToast(`✅ Branch admin created for ${selectedBranch.name}. Share the temporary password privately.`, 'success');
-        await loadAdmins();
-        renderAdminsTab();
-    } catch (error) { 
-        console.error("Error creating admin:", error);
-        if (error.code === 'auth/email-already-in-use') {
-            showToast("This email is already in use. Please use a different email.", 'error');
-        } else if (error.code === 'auth/weak-password') {
-            showToast("Password is too weak. Please use a stronger password.", 'error');
-        } else {
-            showToast("Error creating admin: " + error.message, 'error');
+    } else if (choice === 'sms') {
+        try {
+            const res = await adminApi('admin/admins/reset-password', { uid: admin.id });
+            if (res.delivered === 'sms') showToast(`📱 New password sent by SMS to ${res.phone}`, 'success');
+            else showPasswordOnce('Password reset', admin.email, res.password);
+        } catch (e) {
+            showToast('Password not changed: ' + e.message, 'error');
         }
-    } finally {
-        deleteApp(secondary).catch(() => {});
     }
 }
 
@@ -2476,7 +2552,7 @@ async function renderAdminsTab() {
     
     container.innerHTML = `
         <div class="action-bar">
-            <button id="addAdminBtn" class="btn-gold"><i class="fas fa-user-plus"></i> Add Branch Admin</button>
+            <button id="addAdminBtn" class="btn-gold"><i class="fas fa-user-plus"></i> Add Admin</button>
             <span style="margin-left: auto; color: var(--text-light); font-size: 0.85rem;">
                 ${adminsList.length} Admin${adminsList.length !== 1 ? 's' : ''}
             </span>
@@ -2486,28 +2562,31 @@ async function renderAdminsTab() {
                 <table class="data-table">
                     <thead>
                         <tr>
-                            <th>Email</th>
-                            <th>Branch</th>
+                            <th>Admin</th>
+                            <th>Phone</th>
+                            <th>Role / Branch</th>
                             <th>Created</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
                         ${adminsList.length === 0 ? `
-                            <tr><td colspan="4"><div class="empty-state"><i class="fas fa-user-slash"></i><p>No admins found. Add your first branch admin!</p></div></td></tr>
+                            <tr><td colspan="5"><div class="empty-state"><i class="fas fa-user-slash"></i><p>No admins found. Add your first branch admin!</p></div></td></tr>
                         ` : ''}
                         ${adminsList.map(a => `
                             <tr>
-                                <td><strong>${escapeHtml(a.email)}</strong></td>
-                                <td>${escapeHtml(a.branchName || '—')}</td>
+                                <td><strong>${escapeHtml(a.fullName || a.name || a.email)}</strong><br><small>${escapeHtml(a.email)}</small></td>
+                                <td>${a.phone ? escapeHtml(a.phone) : '<small style="opacity:.6">—</small>'}</td>
+                                <td>${a.role === 'super_admin' ? 'Super Admin' : 'Branch Admin'}<br><small>${escapeHtml(a.branchName || '—')}</small></td>
                                 <td>${a.createdAt ? new Date(a.createdAt).toLocaleDateString() : '—'}</td>
                                 <td class="action-buttons-cell">
-                                    <button class="reset-pwd action-btn" data-email="${a.email}" title="Reset Password">
+                                    ${a.id === currentUser?.uid ? '<small style="opacity:.6">You</small>' : `
+                                    <button class="reset-pwd action-btn" data-id="${escapeHtml(a.id)}" title="Reset Password">
                                         <i class="fas fa-key"></i>
                                     </button>
-                                    <button class="delete-admin action-btn delete" data-id="${a.id}" title="Delete Admin">
+                                    <button class="delete-admin action-btn delete" data-id="${escapeHtml(a.id)}" title="Remove Admin">
                                         <i class="fas fa-trash"></i>
-                                    </button>
+                                    </button>`}
                                 </td>
                             </tr>
                         `).join('')}
@@ -2520,24 +2599,24 @@ async function renderAdminsTab() {
     document.getElementById('addAdminBtn')?.addEventListener('click', addBranchAdmin);
     
     document.querySelectorAll('.reset-pwd').forEach(btn => {
-        btn.addEventListener('click', () => { 
-            sendPasswordResetEmail(auth, btn.dataset.email); 
-            showToast("Password reset email sent to " + btn.dataset.email); 
+        btn.addEventListener('click', () => {
+            const admin = adminsList.find(a => a.id === btn.dataset.id);
+            if (admin) resetAdminPassword(admin);
         });
     });
     
     document.querySelectorAll('.delete-admin').forEach(btn => {
-        btn.addEventListener('click', async () => { 
-            if (confirm("Remove this admin?")) { 
-                try {
-                    await deleteDoc(doc(db, "users", btn.dataset.id)); 
-                    await loadAdmins(); 
-                    renderAdminsTab(); 
-                    showToast("Admin removed successfully"); 
-                } catch (error) {
-                    showToast("Error removing admin: " + error.message, 'error');
-                }
-            } 
+        btn.addEventListener('click', async () => {
+            const admin = adminsList.find(a => a.id === btn.dataset.id);
+            if (!admin || !confirm(`Remove ${admin.fullName || admin.email} as an admin?\n\nTheir login will be disabled.`)) return;
+            try {
+                await adminApi('admin/admins/remove', { uid: admin.id });
+                await loadAdmins();
+                renderAdminsTab();
+                showToast("Admin removed and login disabled");
+            } catch (error) {
+                showToast("Error removing admin: " + error.message, 'error');
+            }
         });
     });
 }
@@ -2592,6 +2671,7 @@ async function approveMember(memberId) {
         
         await addApprovalNotification(member, 'approved', reason);
         showToast(`${member.fullName} has been approved!`, 'success');
+        notifyApprovedBySms([memberId]);
         selectedPendingMembers.delete(memberId);
         renderMembersPage();
         renderDashboardPage();
@@ -2928,6 +3008,7 @@ async function adminApi(path, body, method = 'POST') {
     if (!res.ok || data.ok === false) {
         const err = new Error(data.error || (res.status === 404 ? 'The server API is not deployed yet.' : 'Something went wrong. Please try again.'));
         err.status = res.status;
+        err.errors = data.errors;
         err.code = data.code;
         throw err;
     }
@@ -2975,6 +3056,94 @@ function smsApprovedMembers() {
         && (currentUserData?.role === 'super_admin' || m.branchId === currentUserData?.branchId));
 }
 
+const SMS_KIND_LABELS = {
+    bulk: 'Bulk message', memberRegistered: 'Registration', memberApproved: 'Approval', resetCode: 'PIN reset code',
+    resetLimit: 'Reset limit reached', newPin: 'New PIN', adminWelcome: 'New admin', adminPassword: 'Admin password reset'
+};
+
+/** Automatic message templates. Everyone sees them; only the Super Admin can edit. */
+async function renderSmsTemplates(isSuper, status) {
+    const card = document.getElementById('smsTemplatesCard');
+    if (!card) return;
+    let settings;
+    try {
+        settings = await adminApi('admin/sms/settings', null, 'GET');
+    } catch (e) {
+        card.innerHTML = `<div class="sms-card sms-warn"><i class="fas fa-triangle-exclamation"></i><div>${escapeHtml(e.message)}</div></div>`;
+        return;
+    }
+    if (activeTab !== 'sms' || !document.body.contains(card)) return;
+    const ro = isSuper ? '' : 'disabled';
+    card.innerHTML = `
+        <form id="smsTplForm" class="sms-card sms-templates" novalidate>
+            <h3><i class="fas fa-robot"></i> Automatic messages</h3>
+            <p class="sms-muted sms-help">These are sent automatically. Fields in {braces} are filled in for each person.
+                PINs, codes and passwords are always random, and they are hidden (****) in the message history.
+                ${isSuper ? '' : '<br><strong>Only the Super Admin can change these.</strong>'}</p>
+            <div class="form-group">
+                <label for="tplSender">Sender ID for automatic messages</label>
+                <select id="tplSender" ${ro}>
+                    ${(status.senderIds || []).map(id => `<option value="${escapeHtml(id)}" ${id === (settings.defaultSenderId || status.defaultSenderId) ? 'selected' : ''}>${escapeHtml(id)}</option>`).join('') || '<option value="">No approved Sender ID</option>'}
+                </select>
+            </div>
+            <div class="sms-tpl-grid">
+            ${Object.entries(settings.templates).map(([key, t]) => `
+                <div class="sms-tpl" data-key="${escapeHtml(key)}">
+                    <div class="sms-tpl-head">
+                        <strong>${escapeHtml(t.label)}</strong>
+                        ${t.optional ? `<label class="sms-switch"><input type="checkbox" class="tpl-enabled" ${t.enabled ? 'checked' : ''} ${ro}> On</label>` : '<span class="sms-muted">Always on</span>'}
+                    </div>
+                    <p class="sms-muted">${escapeHtml(t.description)}</p>
+                    <div class="sms-fields">${t.fields.map(f => `<button type="button" class="sms-chip tpl-chip" data-field="${escapeHtml(f)}" ${ro}>{${escapeHtml(f)}}${t.required.includes(f) ? ' *' : ''}</button>`).join('')}</div>
+                    <textarea class="tpl-text" rows="4" maxlength="${MAX_TEMPLATE_LENGTH}" ${ro}>${escapeHtml(t.text)}</textarea>
+                    <div class="sms-meta"><span class="tpl-error"></span>${isSuper ? '<button type="button" class="link-btn tpl-default">Restore default</button>' : ''}</div>
+                </div>`).join('')}
+            </div>
+            ${isSuper ? '<div class="sms-actions"><button type="submit" class="btn-gold" id="tplSaveBtn"><i class="fas fa-save"></i> Save automatic messages</button></div>' : ''}
+        </form>`;
+    if (!isSuper) return;
+    const form = document.getElementById('smsTplForm');
+    form.querySelectorAll('.sms-tpl').forEach(box => {
+        const key = box.dataset.key;
+        const area = box.querySelector('.tpl-text');
+        const check = () => { box.querySelector('.tpl-error').textContent = validateTemplate(key, area.value); };
+        area.addEventListener('input', check);
+        box.querySelectorAll('.tpl-chip').forEach(chip => chip.addEventListener('click', () => {
+            const token = `{${chip.dataset.field}}`;
+            const { selectionStart: a, selectionEnd: b, value } = area;
+            area.value = value.slice(0, a) + token + value.slice(b);
+            area.focus();
+            area.selectionStart = area.selectionEnd = a + token.length;
+            check();
+        }));
+        box.querySelector('.tpl-default')?.addEventListener('click', () => { area.value = settings.templates[key].defaultText; check(); });
+    });
+    form.addEventListener('submit', async e => {
+        e.preventDefault();
+        const templates = {};
+        let firstError = '';
+        form.querySelectorAll('.sms-tpl').forEach(box => {
+            const key = box.dataset.key;
+            const text = box.querySelector('.tpl-text').value.trim();
+            const err = validateTemplate(key, text);
+            box.querySelector('.tpl-error').textContent = err;
+            if (err && !firstError) firstError = err;
+            templates[key] = { text, enabled: box.querySelector('.tpl-enabled') ? box.querySelector('.tpl-enabled').checked : true };
+        });
+        if (firstError) { showToast(firstError, 'warning'); return; }
+        const btn = document.getElementById('tplSaveBtn');
+        btn.disabled = true;
+        try {
+            await adminApi('admin/sms/settings', { templates, defaultSenderId: document.getElementById('tplSender').value });
+            showToast('✅ Automatic messages saved', 'success');
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            btn.disabled = false;
+        }
+    });
+}
+
 async function renderSmsPage() {
     const container = document.getElementById('tabContent');
     if (!container) return;
@@ -2992,7 +3161,8 @@ async function renderSmsPage() {
             <p>${status.error ? escapeHtml(status.error) : 'Add <code>PROFJERO_SMS_API_KEY</code> and <code>PROFJERO_SMS_SENDER_ID</code> to the Cloudflare Pages project settings, then redeploy.'}</p></div>
         </div>` : `
         <div class="sms-stats">
-            <div class="sms-stat"><span class="sms-stat-label">Sender ID</span><span class="sms-stat-value">${escapeHtml(status.senderId)}</span></div>
+            <div class="sms-stat"><span class="sms-stat-label">Approved Sender IDs</span><span class="sms-stat-value">${(status.senderIds || []).length}</span>
+                <span class="sms-stat-sub">${escapeHtml((status.senderIds || []).join(', ') || 'None yet — request one in ProfJero')}</span></div>
             <div class="sms-stat ${status.lowBalance ? 'low' : ''}"><span class="sms-stat-label">Units available</span>
                 <span class="sms-stat-value" id="smsBalance">${status.availableUnits == null ? '—' : Number(status.availableUnits).toLocaleString()}</span>
                 ${status.lowBalance ? '<span class="sms-stat-note">Low balance — top up in your ProfJero dashboard</span>' : ''}
@@ -3005,6 +3175,10 @@ async function renderSmsPage() {
         <div class="sms-layout">
             <form id="smsForm" class="sms-card" novalidate>
                 <h3><i class="fas fa-paper-plane"></i> New message</h3>
+                <div class="form-group">
+                    <label for="smsSender">Send as (Sender ID)</label>
+                    <select id="smsSender">${(status.senderIds || []).map(id => `<option value="${escapeHtml(id)}" ${id === status.defaultSenderId ? 'selected' : ''}>${escapeHtml(id)}</option>`).join('') || '<option value="">No approved Sender ID</option>'}</select>
+                </div>
                 <div class="form-group">
                     <label for="smsAudience">Send to</label>
                     <select id="smsAudience">
@@ -3045,7 +3219,7 @@ async function renderSmsPage() {
                 <div id="smsEstimate" class="sms-estimate" hidden></div>
                 <div class="sms-actions">
                     <button type="button" id="smsEstimateBtn" class="btn-outline" ${status.configured ? '' : 'disabled'}><i class="fas fa-calculator"></i> Check cost</button>
-                    <button type="submit" id="smsSendBtn" class="btn-gold" ${status.configured ? '' : 'disabled'}><i class="fas fa-paper-plane"></i> Send</button>
+                    <button type="submit" id="smsSendBtn" class="btn-gold" ${status.configured && (status.senderIds || []).length ? '' : 'disabled'}><i class="fas fa-paper-plane"></i> Send</button>
                 </div>
             </form>
             <div class="sms-card">
@@ -3057,7 +3231,7 @@ async function renderSmsPage() {
                         ${smsHistory.length === 0 ? `<tr><td colspan="5"><div class="empty-state"><i class="fas fa-comment-sms"></i><p>No messages sent yet.</p></div></td></tr>` : ''}
                         ${smsHistory.map(h => `
                             <tr>
-                                <td class="sms-history-msg">${escapeHtml(h.message || '')}</td>
+                                <td class="sms-history-msg"><span class="sms-kind">${escapeHtml(SMS_KIND_LABELS[h.kind] || 'Bulk message')}${h.senderId ? ` · ${escapeHtml(h.senderId)}` : ''}</span>${escapeHtml(h.message || '')}</td>
                                 <td>${escapeHtml(h.audience || '')}<br><small class="sms-muted">${Number(h.recipients || 0)} recipient${h.recipients === 1 ? '' : 's'}${h.deliveredCount ? ` · ${Number(h.deliveredCount)} delivered` : ''}${h.failedCount ? ` · ${Number(h.failedCount)} failed` : ''}</small></td>
                                 <td>${smsStatusBadge(h.scheduled ? 'scheduled' : h.status)}</td>
                                 <td><small>${h.scheduleAt ? `Scheduled for<br>${escapeHtml(new Date(h.scheduleAt).toLocaleString())}` : escapeHtml(h.createdAt ? new Date(h.createdAt).toLocaleString() : '—')}</small><br><small class="sms-muted">${escapeHtml(h.sentBy || '')}</small></td>
@@ -3067,8 +3241,10 @@ async function renderSmsPage() {
                     </table>
                 </div>
             </div>
-        </div>`;
+        </div>
+        <div id="smsTemplatesCard"></div>`;
 
+    renderSmsTemplates(isSuper, status);
     const $ = id => document.getElementById(id);
     const audienceSel = $('smsAudience');
     const msgBox = $('smsMessage');
@@ -3081,7 +3257,7 @@ async function renderSmsPage() {
         if (type === 'branch') audience.branchId = $('smsBranch').value;
         if (type === 'members') audience.memberIds = [...smsSelected];
         else if ($('smsType').value) audience.memberType = $('smsType').value;
-        const body = { message: msgBox.value.trim(), audience };
+        const body = { message: msgBox.value.trim(), audience, senderId: $('smsSender').value };
         if ($('smsScheduleToggle').checked && $('smsScheduleAt').value) body.scheduleAt = new Date($('smsScheduleAt').value).toISOString();
         return body;
     };
@@ -3120,7 +3296,7 @@ async function renderSmsPage() {
         if (audienceSel.value === 'members') renderPickList();
         invalidate();
     });
-    ['smsBranch', 'smsType', 'smsScheduleAt'].forEach(id => $(id).addEventListener('change', invalidate));
+    ['smsBranch', 'smsType', 'smsScheduleAt', 'smsSender'].forEach(id => $(id).addEventListener('change', invalidate));
     $('smsScheduleToggle').addEventListener('change', e => { $('smsScheduleGroup').hidden = !e.target.checked; invalidate(); });
     $('smsPickSearch').addEventListener('input', renderPickList);
     $('smsPickList').addEventListener('change', e => {
@@ -3181,7 +3357,7 @@ async function renderSmsPage() {
             const est = await estimate(body);
             if (!est.sufficient) return;
             const when = body.scheduleAt ? `on ${new Date(body.scheduleAt).toLocaleString()}` : 'now';
-            if (!confirm(`Send this SMS ${when} to ${est.recipients} member${est.recipients === 1 ? '' : 's'}?\n\nIt will use about ${est.units} unit${est.units === 1 ? '' : 's'}.\n\nExample:\n${est.sample}`)) return;
+            if (!confirm(`Send this SMS as ${est.senderId} ${when} to ${est.recipients} member${est.recipients === 1 ? '' : 's'}?\n\nIt will use about ${est.units} unit${est.units === 1 ? '' : 's'}.\n\nExample:\n${est.sample}`)) return;
             const res = await adminApi('admin/sms/send', { ...body, requestId });
             showToast(res.batch?.scheduled ? '📅 SMS scheduled' : `✅ SMS sent to ${res.batch?.recipients ?? est.recipients} member(s)`, 'success');
             requestId = crypto.randomUUID();
@@ -3204,6 +3380,17 @@ async function renderSmsPage() {
             b.disabled = false;
         }
     }));
+}
+
+/** Texts newly approved members (if the "Member approved" message is on). Never blocks the UI. */
+function notifyApprovedBySms(memberIds) {
+    if (!memberIds.length) return;
+    loadSmsStatus().then(st => {
+        if (!st?.configured) return;
+        return adminApi('admin/member-approved', { memberIds }).then(r => {
+            if (r.sent) showToast(`📱 Approval SMS sent to ${r.sent} member${r.sent === 1 ? '' : 's'}`, 'info');
+        });
+    }).catch(e => console.warn('Approval SMS failed', e));
 }
 
 /** Asks how a new PIN should reach the member. Resolves 'sms', 'screen' or null (cancelled). */

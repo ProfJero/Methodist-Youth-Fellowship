@@ -93,6 +93,8 @@ test('registration creates a pending member; login waits for approval', async ()
   await shot(page, 'register-filled');
   await page.click('#submitBtn');
   await page.waitForSelector('text=awaiting admin approval');
+  await page.waitForSelector('text=We have also sent you a confirmation text');
+  assert.match(sms.lastTo('0245551234').text, /^Hello Abena, thank you for registering with MYF \(Wesley Society\)/);
 
   const [m] = await db.query('members', [['contact', '==', '0245551234']]);
   assert.equal(m.fullName, 'Abena Asante');
@@ -301,9 +303,13 @@ test('admin: bulk SMS to members, and PIN reset sent by SMS', async () => {
   await page.fill('#smsPickSearch', 'Esi');
   await page.check('.sms-pick input[value="esi"]');
   await page.fill('#smsMessage', 'Esi, please call the secretary.');
+  await page.selectOption('#smsSender', 'MYF-YOUTH');
   await page.click('#smsSendBtn');
   await page.waitForSelector('.sms-history-msg >> text=please call the secretary');
   assert.deepEqual(sms.state.sent.slice(4).map(s => s.to), ['0203334444']);
+  assert.equal(sms.state.sent[4].senderId, 'MYF-YOUTH', 'chosen Sender ID used');
+  assert.equal(sms.state.sent[0].senderId, 'MYF-ASKESE', 'default Sender ID');
+  assert.deepEqual(await page.$$eval('#smsSender option', o => o.map(x => x.value)), ['MYF-ASKESE', 'MYF-YOUTH'], 'only approved Sender IDs listed');
 
   // PIN reset by SMS: the admin never sees the PIN.
   await page.click('.nav-item[data-tab="members"]');
@@ -318,4 +324,132 @@ test('admin: bulk SMS to members, and PIN reset sent by SMS', async () => {
   await memberPage.context().close();
   assert.deepEqual(page.errors, []);
   await page.context().close();
+});
+
+async function adminLogin(email = 'boss@example.com', password = 'password123', opts = {}) {
+  const page = await newPage(browser, opts);
+  page.on('dialog', d => d.accept());
+  await page.goto(`${admin.url}/index.html`);
+  await page.fill('#loginEmail', email);
+  await page.fill('#loginPassword', password);
+  await page.click('#loginBtn');
+  await page.waitForSelector('#dashboardContainer', { state: 'visible' });
+  return page;
+}
+
+async function assertFullyVisible(page, selector) {
+  const box = await page.locator(selector).boundingBox();
+  const vp = page.viewportSize();
+  assert.ok(box, `${selector} not rendered`);
+  assert.ok(box.y >= 0 && box.y + box.height <= vp.height && box.x >= 0 && box.x + box.width <= vp.width,
+    `${selector} is cut off: ${JSON.stringify(box)} in ${vp.width}x${vp.height}`);
+}
+
+test('admin "Register New Member" modal: Save and Cancel always visible; PIN texted to the member', async () => {
+  await createAdmin('boss@example.com', 'password123', { role: 'super_admin', email: 'boss@example.com', fullName: 'Boss' });
+  for (const size of [{ width: 1280, height: 600 }, { width: 1366, height: 768 }]) {
+    const page = await adminLogin();
+    await page.setViewportSize(size);
+    await page.click('.nav-item[data-tab="members"]');
+    await page.click('#addMemberBtn');
+    await page.waitForSelector('#memberForm');
+    await assertFullyVisible(page, '#memberForm button[type="submit"]');
+    await assertFullyVisible(page, '#memberForm .modal-close-btn');
+    if (size.height === 600) await shot(page, 'admin-member-modal', false);
+    await page.click('#memberForm .modal-close-btn');
+    assert.equal(await page.$('#memberForm'), null, 'Cancel closes the modal');
+    await page.context().close();
+  }
+
+  const phone = await adminLogin('boss@example.com', 'password123', { mobile: true });
+  await phone.evaluate(() => document.querySelector('.nav-item[data-tab="members"]').click());
+  await phone.evaluate(() => document.getElementById('addMemberBtn').click());
+  await phone.waitForSelector('#memberForm');
+  await assertFullyVisible(phone, '#memberForm button[type="submit"]');
+  await assertFullyVisible(phone, '#memberForm .modal-close-btn');
+  await shot(phone, 'admin-member-modal-mobile', false);
+  await phone.fill('#memName', 'Akosua Admin-Added');
+  await phone.fill('#memContact', '0277000111');
+  await phone.selectOption('#memBranch', 'b1');
+  await phone.selectOption('#approvalStatus', 'approved');
+  await phone.click('#memberForm button[type="submit"]');
+  for (let i = 0; i < 60 && sms.state.sent.filter(x => x.to === '0277000111').length < 2; i++) await phone.waitForTimeout(250);
+  const texts = sms.state.sent.filter(x => x.to === '0277000111').map(x => x.text);
+  assert.equal(texts.length, 2, JSON.stringify(texts));
+  const pin = texts.find(t => /PIN is \d{4}/.test(t)).match(/PIN is (\d{4})/)[1];
+  assert.ok(texts.some(t => /has been approved/.test(t)), 'approval text');
+  assert.equal(await phone.$('.pin-number'), null, 'PIN not shown to the admin');
+  const [m] = await db.query('members', [['contact', '==', '0277000111']]);
+  assert.ok(await verifyPin(pin, (await db.get(`memberSecrets/${m.id}`)).pinHash));
+  assert.deepEqual(phone.errors, []);
+  await phone.context().close();
+});
+
+test('Super Admin adds an admin: random password by SMS, new admin can log in; templates editable; history masked', async () => {
+  await createAdmin('boss@example.com', 'password123', { role: 'super_admin', email: 'boss@example.com', fullName: 'Boss' });
+  const page = await adminLogin();
+
+  // Customise the "New admin account" template first.
+  await page.click('.nav-item[data-tab="sms"]');
+  await page.waitForSelector('.sms-tpl[data-key="adminWelcome"] .tpl-text');
+  await page.fill('.sms-tpl[data-key="adminWelcome"] .tpl-text', 'Welcome {first_name}! Login {email} / {password} at {login_url}');
+  await page.fill('.sms-tpl[data-key="newPin"] .tpl-text', 'No PIN here');
+  await page.waitForSelector('.sms-tpl[data-key="newPin"] .tpl-error >> text=must include {pin}');
+  await page.click('.sms-tpl[data-key="newPin"] .tpl-default');
+  await page.selectOption('#tplSender', 'MYF-YOUTH');
+  await shot(page, 'admin-sms-templates');
+  await page.click('#tplSaveBtn');
+  await page.waitForSelector('text=Automatic messages saved');
+
+  await page.click('.nav-item[data-tab="admins"]');
+  await page.click('#addAdminBtn');
+  await page.waitForSelector('#adminForm');
+  await page.click('#admSave');
+  await page.waitForSelector('#admError:not([hidden])');
+  await page.fill('#admName', 'Yaw Darko');
+  await page.fill('#admEmail', 'yaw@example.com');
+  await page.fill('#admPhone', '0551234567');
+  await page.selectOption('#admBranch', 'b2');
+  await assertFullyVisible(page, '#admSave');
+  await page.click('#admSave');
+  await page.waitForSelector('text=Login details sent by SMS');
+  assert.equal(await page.$('.admin-password'), null, 'Super Admin never sees the password');
+  const msg = sms.lastTo('0551234567');
+  assert.equal(msg.senderId, 'MYF-YOUTH');
+  const [, email, password] = msg.text.match(/^Welcome Yaw! Login (\S+) \/ (\S+) at http:\/\/127\.0\.0\.1:\d+$/);
+  assert.equal(email, 'yaw@example.com');
+  await page.waitForSelector('td >> text=0551234567');
+
+  // History shows the message with the password hidden.
+  await page.click('.nav-item[data-tab="sms"]');
+  await page.waitForSelector('.sms-history-msg >> text=Login yaw@example.com / ****');
+  assert.ok(!(await page.content()).includes(password));
+  await page.context().close();
+
+  // The new branch admin logs in with the texted password.
+  const yaw = await adminLogin('yaw@example.com', password);
+  assert.match(await yaw.textContent('#userBranchDisplay'), /Wesley Society/);
+  await yaw.context().close();
+});
+
+test('self-service PIN reset stops after 3 times and goes to an admin instead', async () => {
+  await db.set('pinResetUsage/esi', { count: 3 });
+  const page = await newPage(browser);
+  await page.goto(`${members.url}/login.html`);
+  await page.fill('#phone', '0203334444');
+  await page.click('#forgotBtn');
+  await page.click('#smsSendBtn');
+  await page.waitForSelector('#smsStep2', { state: 'visible' });
+  const text = sms.lastTo('0203334444').text;
+  assert.match(text, /used all 3 self-service PIN resets/);
+  assert.ok(!/\b\d{6}\b/.test(text));
+  const [req] = await db.query('pinResetRequests', [['memberId', '==', 'esi']]);
+  assert.equal(req.requestedVia, 'self-service-limit');
+  await page.context().close();
+
+  await createAdmin('boss@example.com', 'password123', { role: 'super_admin', email: 'boss@example.com', fullName: 'Boss' });
+  const adminPage = await adminLogin();
+  await adminPage.click('.nav-item[data-tab="pinresetrequests"]');
+  await adminPage.waitForSelector('text=Used 3/3 self-resets');
+  await adminPage.context().close();
 });

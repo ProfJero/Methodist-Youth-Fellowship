@@ -47,25 +47,35 @@ Add these under **Settings → Variables and Secrets** (Production *and* Preview
 | `CLOUDINARY_API_SECRET` | Secret | from the Cloudinary dashboard |
 | `CLOUDINARY_FOLDER` | Variable | optional, defaults to `myf` |
 | `PROFJERO_SMS_API_KEY` | Secret | ProfJero Connect secret key (`pk_live_…`, from *API & Integrations*) |
-| `PROFJERO_SMS_SENDER_ID` | Variable | an **approved** Sender ID, max 11 characters |
-| `MEMBER_SITE_URL` | Variable | optional, e.g. `https://askese-myf-register.pages.dev` — linked in "new PIN" texts |
+| `PROFJERO_SMS_SENDER_ID` | Variable | optional fallback Sender ID; admins choose from all **approved** Sender IDs on the account |
+| `MEMBER_SITE_URL` | Variable | recommended, e.g. `https://askese-myf-register.pages.dev` — the `{login_url}` in member texts |
+| `ADMIN_SITE_URL` | Variable | optional, e.g. `https://myf-askese.pages.dev` — the `{login_url}` in admin texts (defaults to the admin site itself) |
 
 Check it worked: `https://<site>/api/health` should return `{"ok":true,"firebase":true,"cloudinary":true,"sms":true}`.
 
 ### SMS (ProfJero Connect)
 The API key stays on the server; browsers only call `/api/...`.
 
-* **Forgot PIN (members):** *Log in → Forgot your PIN?* texts a 6-digit code (valid 10 minutes, 5 tries,
-  stored hashed in `pinResetCodes`). Entering it sets a new PIN and logs the member in. Limited to 3 codes per
-  number and 5 per device per hour, and the answer is the same for unregistered numbers. If SMS is not set up,
-  the old "ask an admin" request is used instead.
-* **Admin PIN reset:** when resetting a PIN, admins choose *Text it to the member* (the admin never sees it)
-  or *Show it to me*. If the SMS fails, the old PIN keeps working.
-* **Bulk SMS:** admin portal → *SMS Messages*. Send to all approved members, one branch, a membership type or
-  hand-picked members; personalise with `{first_name}`, `{name}`, `{branch}`; check the cost first; optionally
-  schedule. Phone numbers are looked up on the server, pending/rejected members are never included, and branch
-  admins can only reach their own branch. History is kept in `smsBatches` (read-only for admins).
-* Each SMS page costs one unit; top up the wallet in the ProfJero dashboard.
+* **Sender IDs:** every Sender ID with status *approved* on the ProfJero account is listed in the admin portal.
+  Admins pick one per bulk message; the Super Admin picks the one used for automatic messages.
+* **Automatic messages** (admin portal → *SMS Messages → Automatic messages*, editable by the Super Admin):
+  member registration, member approved, PIN reset code, self-service limit reached, new PIN from an admin,
+  new admin account, admin password reset. Required fields (e.g. `{pin}`, `{password}`) are enforced. Optional
+  messages can be switched off. PINs, codes and passwords are always random.
+* **Forgot PIN (members):** *Log in → Forgot your PIN?* texts a 6-digit code (valid 10 minutes, 5 tries, stored
+  hashed). Entering it sets a new PIN and logs the member in — no admin needed. Each member can do this **3 times**
+  (counter in the server-only `pinResetUsage` collection). After that, asking again creates a PIN reset request for
+  the admins (marked "Used 3/3 self-resets") and texts the member that an admin will help.
+* **Admins:** the Super Admin adds admins (name, email, phone, role, branch). A random password is created on the
+  server and texted to the new admin; the Super Admin never sees it (it is shown once only if SMS is not set up).
+  *Reset password* texts a new random password; *Remove* deletes the admin profile and disables the login.
+* **Member PINs from admins:** resetting a PIN (or adding a member by hand) can text a random PIN to the member.
+* **Bulk SMS:** all approved members, one branch, a membership type or hand-picked members; `{first_name}`,
+  `{name}`, `{branch}`; cost check; scheduling. Branch admins only reach their own branch.
+* **Message history** (`smsBatches`, read-only for admins) includes automatic messages, with PINs, codes and
+  passwords shown as `****`. Note that ProfJero's own dashboard still shows the full text it delivered.
+* Limits: registration texts are capped at 300 a day (protects the wallet from fake sign-ups); codes 3 per
+  number and 5 per device per hour.
 
 ### 2. Firestore rules and index
 ```bash
@@ -89,6 +99,6 @@ Keep **Email/Password** enabled (admins). Members use custom tokens; nothing els
 ```bash
 npm test            # unit tests (PIN hashing, tokens, validation)
 npm run test:rules  # Firestore rules on the emulator (needs Java)
-npm run test:api    # API endpoints on the emulator
+npm run test:api    # API endpoints on the Firestore + Auth emulators
 npm run test:e2e    # Playwright browser tests of both sites on the emulators
 ```

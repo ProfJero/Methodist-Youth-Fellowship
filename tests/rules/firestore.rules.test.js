@@ -46,6 +46,8 @@ beforeEach(async () => {
     await setDoc(doc(db, 'chats', 'alice_bob', 'messages', 'msg1'), { text: 'hi', senderId: 'bob', receiverId: 'alice', read: false, timestamp: new Date() });
     await setDoc(doc(db, 'rateLimits', 'k'), { count: 1 });
     await setDoc(doc(db, 'pinResetCodes', 'alice'), { codeHash: 'x', attempts: 0 });
+    await setDoc(doc(db, 'pinResetUsage', 'alice'), { count: 3 });
+    await setDoc(doc(db, 'smsSettings', 'main'), { defaultSenderId: 'MYF' });
     await setDoc(doc(db, 'smsBatches', 'all1'), { message: 'Hi all', branchId: null });
     await setDoc(doc(db, 'smsBatches', 'b1msg'), { message: 'Hi b1', branchId: 'b1' });
   });
@@ -233,4 +235,14 @@ test('SMS reset codes are server-only; SMS history is admin-only and read-only',
   await assertSucceeds(getDocs(query(collection(branchAdmin(), 'smsBatches'), where('branchId', '==', 'b1'))));
   for (const db of [visitor(), member('alice'), stranger()]) await assertFails(getDoc(doc(db, 'smsBatches', 'all1')));
   await assertFails(setDoc(doc(superAdmin(), 'smsBatches', 'x'), { message: 'fake' }));
+});
+
+test('self-service reset counters and SMS templates are server-only (even for admins)', async () => {
+  for (const db of [visitor(), member('alice'), stranger(), branchAdmin(), superAdmin()]) {
+    await assertFails(getDoc(doc(db, 'pinResetUsage', 'alice')));
+    await assertFails(setDoc(doc(db, 'pinResetUsage', 'alice'), { count: 0 }));
+    await assertFails(deleteDoc(doc(db, 'pinResetUsage', 'alice')));
+    await assertFails(getDoc(doc(db, 'smsSettings', 'main')));
+    await assertFails(setDoc(doc(db, 'smsSettings', 'main'), { templates: {} }));
+  }
 });

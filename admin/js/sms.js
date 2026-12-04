@@ -2,7 +2,7 @@
 //
 // Variables (Cloudflare Pages > Settings > Variables and Secrets)
 //   PROFJERO_SMS_API_KEY    (secret)  pk_live_… secret key from "API & Integrations"
-//   PROFJERO_SMS_SENDER_ID  (var)     approved Sender ID, max 11 characters (e.g. MYF-ASKESE)
+//   PROFJERO_SMS_SENDER_ID  (var)     optional fallback Sender ID (admins pick from the approved list)
 //   PROFJERO_SMS_BASE_URL   (var)     optional, defaults to the production API
 
 export const DEFAULT_SMS_BASE_URL = 'https://profjero-sms-api-prod.amoakob947.workers.dev';
@@ -18,7 +18,7 @@ export class SmsError extends Error {
 }
 
 export function smsConfigured(env) {
-  return Boolean(env.PROFJERO_SMS_API_KEY && env.PROFJERO_SMS_SENDER_ID);
+  return Boolean(env.PROFJERO_SMS_API_KEY);
 }
 
 function baseUrl(env) {
@@ -49,8 +49,8 @@ export async function smsRequest(env, method, path, { body, idempotencyKey, fetc
   return data;
 }
 
-export function sendSms(env, { message, recipients, scheduleAt, idempotencyKey }, fetchImpl) {
-  const body = { senderId: env.PROFJERO_SMS_SENDER_ID, message, recipients };
+export function sendSms(env, { senderId, message, recipients, scheduleAt, idempotencyKey }, fetchImpl) {
+  const body = { senderId: senderId || env.PROFJERO_SMS_SENDER_ID, message, recipients };
   if (scheduleAt) body.scheduleAt = scheduleAt;
   return smsRequest(env, 'POST', '/v1/sms/send', { body, idempotencyKey, fetchImpl });
 }
@@ -65,6 +65,16 @@ export function getSmsBalance(env, fetchImpl) {
 
 export function getSmsBatch(env, id, fetchImpl) {
   return smsRequest(env, 'GET', `/v1/sms/batches/${encodeURIComponent(id)}`, { fetchImpl });
+}
+
+/** Approved Sender IDs on the ProfJero account, e.g. ['MYF-ASKESE', 'MYF']. */
+export async function getApprovedSenderIds(env, fetchImpl) {
+  const data = await smsRequest(env, 'GET', '/v1/sender-ids', { fetchImpl });
+  const list = Array.isArray(data?.senderIds) ? data.senderIds : [];
+  return [...new Set(list
+    .filter(s => s && typeof s.senderId === 'string' && String(s.status || '').toLowerCase() === 'approved')
+    .map(s => s.senderId.trim())
+    .filter(id => id && id.length <= 11))];
 }
 
 export function cancelSmsCampaign(env, id, fetchImpl) {
@@ -99,9 +109,9 @@ export const SMS_FIELDS = ['first_name', 'name', 'branch'];
 const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_]*)(\|[^{}]*)?\}/g;
 
 /** Field names used in a message that we cannot fill in. */
-export function unknownPlaceholders(message) {
+export function unknownPlaceholders(message, allowed = SMS_FIELDS) {
   const bad = new Set();
-  for (const m of String(message).matchAll(PLACEHOLDER)) if (!SMS_FIELDS.includes(m[1])) bad.add(m[1]);
+  for (const m of String(message).matchAll(PLACEHOLDER)) if (!allowed.includes(m[1])) bad.add(m[1]);
   return [...bad];
 }
 
@@ -115,4 +125,90 @@ export function renderSms(message, fields) {
     const v = fields?.[key];
     return v ? String(v) : (fallback ? fallback.slice(1) : '');
   });
+}
+
+// ---------- automatic message templates (editable by the Super Admin) ----------
+// `secret` fields are replaced by **** in the saved message history.
+export const SMS_TEMPLATES = {
+  memberRegistered: {
+    label: 'New member registration',
+    description: 'Sent to a member right after they register.',
+    fields: ['first_name', 'name', 'branch'],
+    required: [],
+    optional: true,
+    text: 'Hello {first_name}, thank you for registering with MYF ({branch}). Your registration is awaiting approval. We will text you when you can log in. We Work, We Witness, We Worship.'
+  },
+  memberApproved: {
+    label: 'Member approved',
+    description: 'Sent when an admin approves a registration.',
+    fields: ['first_name', 'name', 'branch', 'login_url'],
+    required: [],
+    optional: true,
+    text: 'Hello {first_name}, your MYF registration has been approved! Log in at {login_url} with your phone number and PIN.'
+  },
+  resetCode: {
+    label: 'PIN reset code',
+    description: 'One-time code a member requests with "Forgot your PIN?".',
+    fields: ['first_name', 'code'],
+    required: ['code'],
+    secret: ['code'],
+    text: 'Your MYF PIN reset code is {code}. It expires in 10 minutes. If you did not ask for this, ignore this message.'
+  },
+  resetLimit: {
+    label: 'Self-service limit reached',
+    description: 'Sent when a member has used all their self-service PIN resets; an admin request is created instead.',
+    fields: ['first_name', 'limit'],
+    required: [],
+    optional: true,
+    text: 'Hello {first_name}, you have used all {limit} self-service PIN resets. Your request has been sent to an MYF admin, who will contact you.'
+  },
+  newPin: {
+    label: 'New PIN from an admin',
+    description: 'Sent when an admin resets a member\'s PIN by SMS. The PIN is random.',
+    fields: ['first_name', 'name', 'pin', 'login_url'],
+    required: ['pin'],
+    secret: ['pin'],
+    text: 'Hello {first_name}, your new MYF login PIN is {pin}. Log in at {login_url} and change it under My Profile. Never share your PIN.'
+  },
+  adminWelcome: {
+    label: 'New admin account',
+    description: 'Sent to a new admin with their login details. The password is random.',
+    fields: ['first_name', 'name', 'email', 'password', 'role', 'branch', 'login_url'],
+    required: ['email', 'password'],
+    secret: ['password'],
+    text: 'Hello {first_name}, you are now an MYF {role} ({branch}). Admin portal: {login_url} Email: {email} Password: {password} Please change your password under Settings after logging in.'
+  },
+  adminPassword: {
+    label: 'Admin password reset',
+    description: 'Sent when the Super Admin resets an admin\'s password. The password is random.',
+    fields: ['first_name', 'name', 'email', 'password', 'login_url'],
+    required: ['password'],
+    secret: ['password'],
+    text: 'Hello {first_name}, your MYF admin password has been reset. Email: {email} New password: {password} Log in at {login_url} and change it under Settings.'
+  }
+};
+
+export const MAX_TEMPLATE_LENGTH = 480;
+
+/** Returns an error message, or '' if the template text is acceptable. */
+export function validateTemplate(key, text) {
+  const def = SMS_TEMPLATES[key];
+  if (!def) return 'Unknown template';
+  const t = String(text || '').trim();
+  if (!t) return `${def.label}: the message is empty`;
+  if (t.length > MAX_TEMPLATE_LENGTH) return `${def.label}: at most ${MAX_TEMPLATE_LENGTH} characters`;
+  const unknown = unknownPlaceholders(t, def.fields);
+  if (unknown.length) return `${def.label}: unknown field ${unknown.map(f => `{${f}}`).join(', ')}`;
+  const used = new Set([...t.matchAll(PLACEHOLDER)].map(m => m[1]));
+  const missing = def.required.filter(f => !used.has(f));
+  if (missing.length) return `${def.label}: must include ${missing.map(f => `{${f}}`).join(', ')}`;
+  return '';
+}
+
+/** Renders a template twice: the real text, and a copy with secrets masked for the history. */
+export function renderTemplate(key, text, fields) {
+  const def = SMS_TEMPLATES[key];
+  const masked = { ...fields };
+  for (const f of def?.secret || []) masked[f] = '****';
+  return { text: renderSms(text, fields), masked: renderSms(text, masked) };
 }

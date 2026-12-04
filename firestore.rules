@@ -139,12 +139,18 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // One-time SMS reset codes (hashed): server only.
+    // One-time SMS reset codes (hashed), self-service reset counters and SMS templates: server only.
     match /pinResetCodes/{id} {
       allow read, write: if false;
     }
+    match /pinResetUsage/{id} {
+      allow read, write: if false;
+    }
+    match /smsSettings/{id} {
+      allow read, write: if false;
+    }
 
-    // Bulk SMS history: written by the server, readable by admins.
+    // SMS history (bulk + automatic, secrets masked): written by the server, readable by admins.
     match /smsBatches/{id} {
       allow read: if isSuperAdmin()
         || (isAdmin() && resource.data.branchId == adminDoc().data.get('branchId', null));
