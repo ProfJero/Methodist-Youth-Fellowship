@@ -20,7 +20,19 @@
     <meta name="apple-mobile-web-app-title" content="MYF Admin">
     <link rel="apple-touch-icon" href="/admin-icons/apple-touch-icon.png">
 
+    <script>document.documentElement.classList.add('booting');</script>
     <style>
+    /* While the saved login is being restored, show only the splash (no login-form flash). */
+    html.booting .login-container, html.booting .dashboard-container { display: none !important; }
+    .boot-splash { display: none; }
+    html.booting .boot-splash {
+        display: flex; position: fixed; inset: 0; flex-direction: column; align-items: center; justify-content: center;
+        gap: 1rem; background: #1b1357; color: #f2e633; font-family: 'Inter', system-ui, sans-serif; z-index: 10000;
+    }
+    .boot-splash img { width: 96px; height: 96px; border-radius: 50%; box-shadow: 0 0 0 6px rgba(242, 230, 51, .15); animation: bootPulse 1.4s ease-in-out infinite; }
+    .boot-splash p { margin: 0; font-size: .9rem; letter-spacing: .04em; color: rgba(255, 255, 255, .8); }
+    @keyframes bootPulse { 50% { transform: scale(.94); opacity: .85; } }
+    @media (prefers-reduced-motion: reduce) { .boot-splash img { animation: none; } }
     /* Prevent flash of unstyled content */
     .dashboard-container {
         display: none;
@@ -105,6 +117,12 @@
 </style>
 </head>
 <body>
+
+<!-- Shown while the saved session is restored -->
+<div id="bootSplash" class="boot-splash" role="status" aria-live="polite">
+    <img src="myf.png" alt="">
+    <p>Loading admin portal…</p>
+</div>
 
 <!-- LOGIN PAGE -->
 <div id="loginContainer" class="login-container">

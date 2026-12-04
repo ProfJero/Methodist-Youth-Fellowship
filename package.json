@@ -9,11 +9,13 @@
     "test:api": "firebase emulators:exec --only firestore,auth --project demo-myf \"node --test tests/api/**/*.test.js\"",
     "test:e2e": "firebase emulators:exec --only firestore,auth --project methodist-youth-fellowship \"node --test --test-concurrency=1 tests/e2e/**/*.test.js\"",
     "test:all": "npm test && firebase emulators:exec --only firestore,auth --project demo-myf \"node --test --test-concurrency=1 tests/rules/**/*.test.js tests/api/**/*.test.js\" && npm run test:e2e",
-    "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes"
+    "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes",
+    "test:e2e:workerd": "firebase emulators:exec --only firestore,auth --project methodist-youth-fellowship \"E2E_RUNTIME=workerd node --test --test-concurrency=1 tests/e2e/**/*.test.js\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3.0.4",
     "firebase": "^10.14.1",
-    "firebase-tools": "^13.35.1"
+    "firebase-tools": "^13.35.1",
+    "wrangler": "^3.114.17"
   }
 }

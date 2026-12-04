@@ -54,7 +54,8 @@ function docFromRest(d) {
 export class Firestore {
   constructor(env, fetchImpl = fetch) {
     this.env = env;
-    this.fetch = fetchImpl;
+    // Never call fetch as a method (this.fetch(...)): Cloudflare Workers throws "Illegal invocation".
+    this.fetch = (...args) => fetchImpl(...args);
     this.projectId = getProjectId(env);
     const emu = env.FIRESTORE_EMULATOR_HOST;
     this.base = emu
