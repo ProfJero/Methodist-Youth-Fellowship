@@ -133,6 +133,13 @@ test('member site ships an identical copy of the rich-text cleaner', () => {
   );
 });
 
+test('admin portal ships an identical copy of the install prompt', () => {
+  assert.equal(
+    readFileSync(new URL('../../members/assets/install.js', import.meta.url), 'utf8'),
+    readFileSync(new URL('../../admin/js/install.js', import.meta.url), 'utf8')
+  );
+});
+
 test('repeating schedules: next occurrences', async () => {
   const { upcomingOccurrences, occurrenceAt, dayKey, dayStart, addDays } = await import('../../shared/api/lib/schedule.js');
   const iso = ts => ts.map(t => new Date(t).toISOString());

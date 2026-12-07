@@ -399,3 +399,26 @@ main { flex: 1; width: 100%; }
 .announcement .rich blockquote { margin: .5rem 0; padding: .4rem .8rem; border-left: 4px solid var(--yellow-400, #f2e633); background: var(--yellow-100, #fffbe0); border-radius: 0 8px 8px 0; }
 .announcement .rich a { color: var(--navy-500, #241a6b); text-decoration: underline; }
 .offline-note { margin: 0 0 .75rem; }
+
+/* Install app */
+.install-pill {
+  display: inline-flex; align-items: center; gap: .4rem; margin-left: .5rem; min-height: 38px; padding: 0 .9rem;
+  border-radius: 999px; border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.08); color: #fff;
+  font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.install-pill:hover { background: rgba(255,255,255,.16); }
+.install-pill[hidden] { display: none; }
+.site-header .inner { position: relative; }
+@media (max-width: 760px) {
+  :root { --myf-install-offset: 64px; }
+  .install-pill { position: absolute; right: .75rem; top: 50%; transform: translateY(-50%); margin: 0; padding: 0 .7rem; min-height: 36px; font-size: .78rem; }
+  .site-header .inner:has(.install-pill:not([hidden])) .brand-text span { display: none; }
+}
+@media (max-width: 400px) {
+  .install-pill span { display: none; }
+  .install-pill { width: 40px; height: 40px; padding: 0; justify-content: center; }
+}
+
+/* Comfortable tap targets */
+.link-btn { min-height: 40px; display: inline-flex; align-items: center; }
+.modal a[href^="tel:"], .profile-modal a[href^="tel:"] { display: inline-flex; align-items: center; min-height: 36px; }

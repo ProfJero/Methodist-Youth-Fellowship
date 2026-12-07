@@ -106,6 +106,19 @@ Firestore's on-device copy, and changes made offline (announcements, devotionals
 the device and synced when back online. SMS and payments need a connection. Logging out clears the device copy.
 Sections are cached after first load, so switching between them is instant and refreshes in the background.
 
+### Installing the app (both sites)
+Both sites are installable apps. On Android, Chrome, Edge and desktop browsers an **Install** card appears
+a moment after the page opens; one tap opens the browser's install dialog. On iPhone/iPad (Safari has no
+install dialog) the card shows the three "Share → Add to Home Screen" steps. "Not now" hides the card for
+3 days (14 days after three dismissals); an **Install app** button stays in the header (members) and the
+menu (admins). Nothing is shown once the app is installed. Code: `members/assets/install.js`
+(identical copy in `admin/js/install.js`).
+
+### Phones and tablets
+The admin portal uses a slide-out menu below 900px, tables turn into cards below 700px, and forms open full
+screen on phones with Save/Cancel always in reach. `npm run test:e2e` checks 320–1366px widths for sideways
+scrolling on both sites (`tests/e2e/mobile.test.js`).
+
 ### 2. Firestore rules and index
 ```bash
 npm install

@@ -40,7 +40,8 @@ initContent({
     escapeHtml: v => escapeHtml(v),
     uploadToCloudinary: (...a) => uploadToCloudinary(...a),
     user: () => currentUserData,
-    activeTab: () => activeTab
+    activeTab: () => activeTab,
+    onChange: () => { if (activeTab === 'dashboard') renderDashboardPage(); }
 });
 
 // Automated tests point the portal at the local Firebase emulators (never set in production).
@@ -2009,7 +2010,7 @@ async function renderBranchesTab(fromRefresh = false) {
         <div class="table-container">
             <div class="table-responsive">
                 <table class="data-table"><thead><tr><th>Branch Name</th><th>Location</th><th>Created</th><th>Actions</th></tr></thead><tbody>
-                    ${branchesList.map(b => `<tr><td><strong>${escapeHtml(b.name)}</strong></td><td>${escapeHtml(b.location || '—')}</td><td>${b.createdAt ? new Date(b.createdAt).toLocaleDateString() : '—'}</td><td class="action-buttons-cell"><button class="delete-branch action-btn delete" data-id="${b.id}"><i class="fas fa-trash"></i></button></td></tr>`).join('')}
+                    ${branchesList.map(b => `<tr><td><strong>${escapeHtml(b.name)}</strong></td><td>${escapeHtml(b.location || '—')}</td><td>${b.createdAt ? new Date(b.createdAt).toLocaleDateString() : '—'}</td><td class="action-buttons-cell"><button class="delete-branch action-btn delete" data-id="${b.id}" title="Delete branch"><i class="fas fa-trash"></i></button></td></tr>`).join('')}
                 </tbody>
                 ${branchesList.length === 0 ? '<tr><td colspan="4"><div class="empty-state"><i class="fas fa-store-slash"></i><p>No branches found.</p></div></td></tr>' : ''}
             </table>
@@ -2530,24 +2531,87 @@ async function clearAllNotifications() {
     }
 }
 
-// ==================== INIT APP ====================
-async function initApp() {
-    const mobileToggle = document.getElementById('mobileMenuToggle');
-    if (mobileToggle) {
-        mobileToggle.addEventListener('click', () => {
-            document.getElementById('sidebar').classList.toggle('open');
-        });
+// ==================== MOBILE NAVIGATION ====================
+const navQuery = window.matchMedia('(max-width: 900px)');
+function navIsDrawer() { return navQuery.matches; }
+function openNav() {
+    if (!navIsDrawer()) return;
+    document.getElementById('sidebar').classList.add('open');
+    document.body.classList.add('nav-open');
+    document.getElementById('navBackdrop').hidden = false;
+    document.getElementById('mobileMenuToggle')?.setAttribute('aria-expanded', 'true');
+    document.querySelector('#sidebar .nav-item.active, #sidebar .nav-item')?.focus({ preventScroll: true });
+}
+function closeNav() {
+    const sidebar = document.getElementById('sidebar');
+    if (!sidebar?.classList.contains('open')) return;
+    sidebar.classList.remove('open');
+    document.body.classList.remove('nav-open');
+    document.getElementById('navBackdrop').hidden = true;
+    document.getElementById('mobileMenuToggle')?.setAttribute('aria-expanded', 'false');
+}
+function setupMobileNav() {
+    document.getElementById('mobileMenuToggle')?.addEventListener('click', () => {
+        document.getElementById('sidebar').classList.contains('open') ? closeNav() : openNav();
+    });
+    document.getElementById('sidebarClose')?.addEventListener('click', closeNav);
+    document.getElementById('navBackdrop')?.addEventListener('click', closeNav);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeNav(); });
+    navQuery.addEventListener?.('change', () => { if (!navIsDrawer()) closeNav(); });
+    // Swipe left on the open menu to close it.
+    let startX = null;
+    const sidebar = document.getElementById('sidebar');
+    sidebar?.addEventListener('touchstart', e => { startX = e.touches[0].clientX; }, { passive: true });
+    sidebar?.addEventListener('touchend', e => {
+        if (startX != null && startX - e.changedTouches[0].clientX > 60) closeNav();
+        startX = null;
+    }, { passive: true });
+    // Keep the page name visible in the compact top bar.
+    const title = document.getElementById('pageTitle');
+    const mobileTitle = document.getElementById('mobilePageTitle');
+    if (title && mobileTitle) {
+        const sync = () => { mobileTitle.textContent = title.textContent.trim() || 'Asamankese Circuit'; };
+        new MutationObserver(sync).observe(title, { childList: true, characterData: true, subtree: true });
+        sync();
     }
-    
-    document.addEventListener('click', (e) => {
-        const sidebar = document.getElementById('sidebar');
-        const toggle = document.getElementById('mobileMenuToggle');
-        if (window.innerWidth < 768 && sidebar && sidebar.classList.contains('open') && 
-            !sidebar.contains(e.target) && e.target !== toggle && !toggle?.contains(e.target)) {
-            sidebar.classList.remove('open');
+}
+
+// ==================== RESPONSIVE TABLES ====================
+// On phones each table row becomes a card; every cell is labelled with its column heading.
+function labelTable(table) {
+    const heads = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    if (!heads.length) return;
+    table.classList.add('rt');
+    table.querySelectorAll('tbody tr').forEach(tr => {
+        let col = 0;
+        for (const td of tr.children) {
+            if (!td.hasAttribute('data-label')) td.setAttribute('data-label', td.colSpan > 1 ? '' : (heads[col] || ''));
+            if (td.colSpan > 1) td.classList.add('rt-full');
+            if (td.querySelector('.action-btn, .btn-mini, button') && !td.textContent.trim()) td.classList.add('rt-actions');
+            col += td.colSpan || 1;
         }
     });
-    
+}
+function setupResponsiveTables() {
+    const scan = root => {
+        root.querySelectorAll?.('table.data-table').forEach(labelTable);
+        // Icon-only buttons get a spoken name from their tooltip.
+        root.querySelectorAll?.('button[title]:not([aria-label])').forEach(b => { if (!b.textContent.trim()) b.setAttribute('aria-label', b.title); });
+    };
+    let pending = false;
+    new MutationObserver(() => {
+        if (pending) return;
+        pending = true;
+        requestAnimationFrame(() => { pending = false; scan(document); });
+    }).observe(document.body, { childList: true, subtree: true });
+    scan(document);
+}
+
+// ==================== INIT APP ====================
+async function initApp() {
+    setupMobileNav();
+    setupResponsiveTables();
+
     const notificationBell = document.getElementById('notificationBell');
     const notificationPanel = document.getElementById('notificationPanel');
     const closePanelBtn = document.getElementById('closeNotificationPanel');
@@ -2584,7 +2648,7 @@ async function initApp() {
             document.getElementById('pageTitle').innerHTML = span ? span.innerHTML : 'Dashboard';
             document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
             el.classList.add('active');
-            if (window.innerWidth < 768) document.getElementById('sidebar').classList.remove('open');
+            closeNav();
             window.scrollTo({ top: 0 });
             loadTabContent();
         });
