@@ -286,6 +286,7 @@ export async function renderShell(active) {
             <a href="register.html" class="nav-cta"${cur('register')}><i class="fa-solid fa-user-plus" aria-hidden="true"></i> Join MYF</a>
           `}
         </nav>
+        <button type="button" class="install-pill" data-install-app hidden><i class="fa-solid fa-download" aria-hidden="true"></i> <span>Install app</span></button>
       </div>`;
   }
 

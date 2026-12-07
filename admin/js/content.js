@@ -126,6 +126,7 @@ export function startAnnouncements() {
         announcements = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         migrateLegacy('announcements', announcements, a => Date.parse(a.createdAt || a.updatedAt));
         if (ctx.activeTab() === 'announcements') renderAnnGrid();
+        ctx.onChange?.('announcements');
     }, err => console.error('Announcements listener error:', err));
 }
 
@@ -603,6 +604,7 @@ export function startDevotionals() {
         devotionals = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         migrateLegacy('devotionals', devotionals, d => Date.parse(d.date));
         if (ctx.activeTab() === 'devotionals') devPlanner?.redraw();
+        ctx.onChange?.('devotionals');
     }, err => console.error('Devotionals listener error:', err));
 }
 

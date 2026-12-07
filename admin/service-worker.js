@@ -5,13 +5,13 @@
 // * Versioned libraries from CDNs (Firebase SDK, Font Awesome, fonts): cache first — their URLs
 //   change when the version changes.
 // * /api/ calls and Firestore/Auth traffic are never cached (Firestore keeps its own offline copy).
-const VERSION = 'myf-admin-v3';
+const VERSION = 'myf-admin-v4';
 const STATIC_CACHE = `${VERSION}-static`;
 const CDN_CACHE = `${VERSION}-cdn`;
 
 const PRECACHE = [
   '/', '/index.html', '/offline.html', '/styles.css', '/app.js', '/manifest.json',
-  '/js/pin.js', '/js/encoding.js', '/js/sms.js', '/js/schedule.js', '/js/richtext.js', '/js/content.js',
+  '/js/pin.js', '/js/encoding.js', '/js/sms.js', '/js/schedule.js', '/js/richtext.js', '/js/content.js', '/js/install.js',
   '/myf.png', '/favicon.png', '/admin-icons/admin-icon-192.png'
 ];
 const CDN_PRECACHE = [

@@ -1,7 +1,7 @@
 // End-to-end harness: serves a site folder + /api (the real router) and drives it with Playwright.
 // Requires the Firestore + Auth emulators (see "test:e2e" in package.json).
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -103,11 +103,16 @@ export async function startServer(siteDir) {
   }));
 }
 
+// Real Font Awesome / Google Fonts for visual checks (fetched once with curl, which uses the proxy).
+const ASSET_CACHE = new Map();
+
 /** New browser page wired to the emulators, with CDN requests served locally (sandbox has no CDN access). */
-export async function newPage(browser, { mobile = false } = {}) {
-  const context = await browser.newContext(mobile
-    ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 }
-    : { viewport: { width: 1280, height: 860 } });
+export async function newPage(browser, { mobile = false, width = 0, height = 0, realAssets = false } = {}) {
+  const context = await browser.newContext(width
+    ? { viewport: { width, height: height || 860 }, isMobile: width <= 820, hasTouch: width <= 1024, deviceScaleFactor: 1 }
+    : mobile
+      ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 }
+      : { viewport: { width: 1280, height: 860 } });
   await context.addInitScript(([fs, auth]) => {
     window.__MYF_EMULATORS__ = { firestore: fs, auth: `http://${auth}` };
   }, [FS_HOST, AUTH_HOST]);
@@ -119,7 +124,16 @@ export async function newPage(browser, { mobile = false } = {}) {
       route.fulfill({ status: 404, body: '' });
     }
   });
-  await context.route(/https:\/\/(cdnjs\.cloudflare\.com|fonts\.(googleapis|gstatic)\.com)\/.*/, route =>
+  if (realAssets) await context.route(/https:\/\/(cdnjs\.cloudflare\.com|fonts\.(googleapis|gstatic)\.com)\/.*/, route => {
+    const url = route.request().url();
+    if (!ASSET_CACHE.has(url)) {
+      try { ASSET_CACHE.set(url, execFileSync('curl', ['-s', '-f', '-A', 'Mozilla/5.0 Chrome/120', url], { maxBuffer: 1 << 24 })); } catch { ASSET_CACHE.set(url, null); }
+    }
+    const body = ASSET_CACHE.get(url);
+    const type = /\.css|css2/.test(url) ? 'text/css' : /woff2/.test(url) ? 'font/woff2' : 'application/octet-stream';
+    return body ? route.fulfill({ status: 200, contentType: type, body }) : route.fulfill({ status: 404, body: '' });
+  });
+  else await context.route(/https:\/\/(cdnjs\.cloudflare\.com|fonts\.(googleapis|gstatic)\.com)\/.*/, route =>
     route.fulfill({ status: 200, contentType: route.request().url().endsWith('.js') ? 'text/javascript' : 'text/css', body: '' }));
   const page = await context.newPage();
   page.errors = [];
