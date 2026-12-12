@@ -2,7 +2,7 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { handle, __resetSenderCache, __resetPricingCache, runBackgroundJobs, syncSchedule } from '../../shared/api/router.js';
+import { handle, __resetSenderCache, __resetPricingCache, __resetBundleCache, runBackgroundJobs, syncSchedule } from '../../shared/api/router.js';
 import { Firestore } from '../../shared/api/lib/firestore.js';
 import { verifyPin } from '../../shared/api/lib/pin.js';
 import { __resetCaches } from '../../shared/api/lib/google.js';
@@ -40,6 +40,7 @@ beforeEach(async () => {
   sms?.reset();
   __resetSenderCache();
   __resetPricingCache();
+  __resetBundleCache();
   __resetCaches();
   await fetch(`http://${HOST}/emulator/v1/projects/${TEST_PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
   await db.set('branches/b1', { name: 'Ebenezer Society' });
@@ -801,4 +802,76 @@ test('background job: older content gets a publish time, active schedules are to
   const d = await db.get('devotionals/d1');
   assert.equal(d.day, '2026-02-03');
   assert.ok((await db.get('smsSettings/jobs')).contentMigratedV1);
+});
+
+test('data bundles: public catalogue, member orders, network checks, status refresh', async () => {
+  await db.set('members/m1', { fullName: 'Ama Mensah', contact: '0244000001', email: 'ama@example.com', branchId: 'b1', approvalStatus: 'approved', type: 'regular' });
+  await db.set('members/m2', { fullName: 'Kofi Pending', contact: '0244000002', branchId: 'b1', approvalStatus: 'pending', type: 'regular' });
+  await db.set('members/m3', { fullName: 'Esi Other', contact: '0244000003', branchId: 'b1', approvalStatus: 'approved', type: 'regular' });
+  const env = { ...baseEnv, PROFJERO_SMS_BASE_URL: sms.url }; // no API key needed for data
+  const auth = id => ({ env, headers: { authorization: `Bearer ${makeIdToken({ sub: `member_${id}`, role: 'member', memberId: id })}` } });
+
+  const cat = await callJson('/api/data/bundles', {}, { env });
+  assert.equal(cat.status, 200, JSON.stringify(cat.body));
+  assert.deepEqual(cat.body.bundles.map(b => b.id), ['bMtn1', 'bMtn2', 'bAt1', 'bTel10'], 'bad ids dropped, ordered');
+  assert.deepEqual(cat.body.networks, ['MTN', 'Telecel', 'AirtelTigo']);
+  assert.deepEqual(cat.body.bundles[2], { id: 'bAt1', network: 'AirtelTigo', size: '1GB', label: 'AIRTELTIGO 1GB Data', priceGhs: 4.8 });
+
+  assert.equal((await call('/api/data/buy', { bundleId: 'bMtn1', recipient: '0244000001', requestId: 'data-0000001' }, { env })).status, 401);
+  assert.equal((await call('/api/data/buy', { bundleId: 'bMtn1', recipient: '0244000001', requestId: 'data-0000001' }, auth('m2'))).status, 403, 'pending members cannot buy');
+  const adminToken = { env, headers: { authorization: `Bearer ${makeIdToken({ sub: 'admin1' })}` } };
+  assert.equal((await call('/api/data/buy', { bundleId: 'bMtn1', recipient: '0244000001', requestId: 'data-0000001' }, adminToken)).status, 403);
+
+  const bad = [
+    [{ bundleId: 'bMtn1', recipient: '12345', requestId: 'data-bad0001' }, /valid Ghana mobile/],
+    [{ bundleId: 'nope', recipient: '0244000001', requestId: 'data-bad0002' }, /no longer available/],
+    [{ bundleId: 'bTel10', recipient: '0244000001', requestId: 'data-bad0003' }, /looks like a MTN number/],
+    [{ bundleId: 'bMtn1', recipient: '0244000001' }, /request id/]
+  ];
+  for (const [body, re] of bad) {
+    const r = await callJson('/api/data/buy', body, auth('m1'));
+    assert.equal(r.status, 400, JSON.stringify(body));
+    assert.match(r.body.error, re);
+  }
+  assert.equal(sms.state.dataRequests.length, 0, 'nothing reached the provider');
+
+  const buy = await callJson('/api/data/buy', { bundleId: 'bMtn2', recipient: '+233 24 400 0001', requestId: 'data-0000001', method: 'card' }, auth('m1'));
+  assert.equal(buy.status, 201, JSON.stringify(buy.body));
+  assert.deepEqual(sms.state.dataRequests[0], { bundleId: 'bMtn2', recipientNumber: '233244000001', method: 'card', email: 'ama@example.com' });
+  assert.equal(buy.body.accessCode, 'ac_dord_test1');
+  assert.match(buy.body.checkoutUrl, /^https:\/\/checkout\.example\.test\//);
+  assert.equal(buy.body.order.amountGhs, 9.6);
+  assert.equal(buy.body.order.orderStatus, 'pending_payment');
+  const id = buy.body.order.id;
+  const stored = await db.get(`dataOrders/${id}`);
+  assert.equal(stored.memberId, 'm1');
+  assert.equal(stored.recipientNumber, '233244000001');
+
+  const again = await callJson('/api/data/buy', { bundleId: 'bMtn2', recipient: '0244000001', requestId: 'data-0000001', method: 'card' }, auth('m1'));
+  assert.equal(again.body.order.id, id, 'double-click starts one order');
+  assert.equal(sms.state.dataOrders.size, 1);
+
+  const ported = await callJson('/api/data/buy', { bundleId: 'bTel10', recipient: '0244000001', requestId: 'data-0000002', ported: true }, auth('m1'));
+  assert.equal(ported.status, 201, 'ported numbers are allowed when ticked');
+  assert.equal(sms.state.dataRequests[1].method, 'mobile_money');
+
+  assert.equal((await call('/api/data/order', { orderId: id }, auth('m3'))).status, 404, 'members only see their own orders');
+  sms.dataStatus(id, 'processing');
+  let st = await callJson('/api/data/order', { orderId: id }, auth('m1'));
+  assert.equal(st.body.order.paymentStatus, 'paid');
+  assert.equal(st.body.order.checkoutUrl, null);
+  sms.dataStatus(id, 'delivered');
+  st = await callJson('/api/data/order', { orderId: id }, auth('m1'));
+  assert.equal(st.body.order.orderStatus, 'delivered');
+  assert.equal((await db.get(`dataOrders/${id}`)).orderStatus, 'delivered');
+
+  const mine = await callJson('/api/data/orders', {}, auth('m1'));
+  assert.deepEqual(mine.body.orders.map(o => o.bundleId).sort(), ['bMtn2', 'bTel10']);
+  assert.equal((await callJson('/api/data/orders', {}, auth('m3'))).body.orders.length, 0);
+
+  sms.state.dataCheckoutEnabled = false;
+  __resetBundleCache();
+  const paused = await callJson('/api/data/buy', { bundleId: 'bMtn1', recipient: '0244000001', requestId: 'data-0000003' }, auth('m1'));
+  assert.equal(paused.status, 503);
+  assert.match(paused.body.error, /Paused for maintenance/);
 });

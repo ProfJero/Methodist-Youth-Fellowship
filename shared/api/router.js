@@ -26,6 +26,10 @@
 //   GET  /api/admin/sms/payments     -> (admin) recent top-ups
 //   GET  /api/admin/sms/schedules    -> (admin) scheduled/repeating messages (tops up bookings)
 //   POST /api/admin/sms/schedules/save|toggle|delete -> (admin) manage them
+//   POST /api/data/bundles           -> data bundles on sale (ProfJero Connect, no key needed)
+//   POST /api/data/buy               -> (member) start a data order; returns the Paystack checkout
+//   POST /api/data/order             -> (member) re-check one of my data orders
+//   POST /api/data/orders            -> (member) my recent data orders
 //
 // Required secrets / variables (Cloudflare Pages > Settings > Variables and Secrets)
 //   FIREBASE_SERVICE_ACCOUNT  (secret)  full JSON of a Firebase service account key
@@ -37,6 +41,7 @@
 //   PROFJERO_SMS_API_KEY      (secret)  ProfJero Connect secret key (pk_live_…)
 //   PROFJERO_SMS_SENDER_ID    (var)     optional fallback Sender ID (admins choose from the approved list)
 //   PROFJERO_SMS_BASE_URL     (var)     optional, defaults to the production API
+//   PROFJERO_DATA_BASE_URL    (var)     optional, data bundles API (defaults to PROFJERO_SMS_BASE_URL)
 //   MEMBER_SITE_URL           (var)     member site, linked in member texts (e.g. https://askese-myf-register.pages.dev)
 //   ADMIN_SITE_URL            (var)     admin portal, linked in admin texts (defaults to the site making the request)
 
@@ -50,6 +55,9 @@ import {
   SMS_TEMPLATES, validateTemplate, renderTemplate, smsRequest, cancelSmsCampaign, normalizeSmsNumber, MAX_CUSTOM_NUMBERS
 } from './lib/sms.js';
 import { REPEATS, upcomingOccurrences, dayKey } from './lib/schedule.js';
+import {
+  dataRequest, DataError, NETWORKS, normalizeNetwork, toDataNumber, networkOf, ORDER_ID, FINAL_ORDER_STATES
+} from './lib/data.js';
 import { createAuthUser, setAuthPassword, setAuthDisabled, generatePassword, AuthAdminError } from './lib/auth-admin.js';
 import {
   normalizePhone, isValidPhone, phoneVariants, isValidEmail, cleanText, MEMBER_TYPES, isSafeCustomKey
@@ -1374,6 +1382,183 @@ async function handleAdminSmsPayments({ request, env, db, fetchImpl }) {
   return json({ ok: true, payments: list.map(paymentView) });
 }
 
+// ----- data bundles (members buy data through ProfJero Connect) -----
+let bundleCache = { exp: 0, data: null };
+
+export function __resetBundleCache() {
+  bundleCache = { exp: 0, data: null };
+}
+
+function dataHttpError(e) {
+  if (e instanceof DataError) {
+    console.error('[api] data provider error:', e.status, e.code, e.message);
+    if (e.status === 404) return new HttpError(404, 'Order not found');
+    if (e.status === 429) return new HttpError(429, 'Too many requests. Please wait a moment and try again.');
+    if (e.status === 400 || e.status === 409 || e.status === 422) return new HttpError(400, e.message || 'The order was not accepted.');
+    return new HttpError(502, 'The data service is not responding right now. Please try again shortly.', { code: 'data_unavailable' });
+  }
+  return e;
+}
+
+async function getBundles(env, fetchImpl, fresh = false) {
+  if (!fresh && bundleCache.data && bundleCache.exp > Date.now()) return bundleCache.data;
+  let data;
+  try { data = await dataRequest(env, 'GET', '/bundles', { fetchImpl }); } catch (e) { throw dataHttpError(e); }
+  const bundles = (Array.isArray(data?.bundles) ? data.bundles : [])
+    .map(b => ({
+      id: cleanText(b?.id, 80),
+      network: normalizeNetwork(b?.networkKey || b?.network),
+      size: cleanText(b?.size, 20),
+      label: cleanText(b?.label, 60),
+      priceGhs: Math.round(Number(b?.sellPriceGhs) * 100) / 100,
+      order: Number(b?.displayOrder) || 0
+    }))
+    .filter(b => /^[A-Za-z0-9_-]{2,80}$/.test(b.id) && b.network && b.size && b.priceGhs > 0)
+    .sort((a, b) => a.order - b.order || a.priceGhs - b.priceGhs)
+    .map(({ order, ...b }) => ({ ...b, label: b.label || `${b.network} ${b.size}` }));
+  const out = {
+    bundles,
+    networks: NETWORKS.filter(n => bundles.some(b => b.network === n)),
+    checkoutEnabled: data?.checkoutEnabled !== false,
+    checkoutMessage: cleanText(data?.checkoutMessage, 300) || null
+  };
+  bundleCache = { exp: Date.now() + 5 * 60 * 1000, data: out };
+  return out;
+}
+
+function dataOrderView(o) {
+  return {
+    id: o.id, bundleId: o.bundleId, bundleLabel: o.bundleLabel, network: o.network, size: o.size || null,
+    recipientNumber: o.recipientNumber, amountGhs: o.amountGhs, orderStatus: o.orderStatus, paymentStatus: o.paymentStatus,
+    message: o.message || null, createdAt: o.createdAt, completedAt: o.completedAt || null,
+    checkoutUrl: o.orderStatus === 'pending_payment' && !['failed', 'abandoned'].includes(o.paymentStatus) ? o.checkoutUrl || null : null
+  };
+}
+
+function providerOrderFields(p, fallback = {}) {
+  const amount = Number(p?.amountGhs);
+  return {
+    orderStatus: cleanText(p?.orderStatus, 40) || fallback.orderStatus || 'pending_payment',
+    paymentStatus: cleanText(p?.paymentStatus, 40) || fallback.paymentStatus || 'pending',
+    message: cleanText(p?.message, 300) || null,
+    completedAt: typeof p?.completedAt === 'string' ? p.completedAt.slice(0, 40) : (fallback.completedAt || null),
+    amountGhs: amount > 0 ? Math.round(amount * 100) / 100 : fallback.amountGhs
+  };
+}
+
+async function handleDataBundles({ env, fetchImpl }) {
+  return json({ ok: true, ...(await getBundles(env, fetchImpl)) });
+}
+
+async function requireMemberUser(request, env, db, fetchImpl) {
+  const user = await requireUser(request, env, fetchImpl);
+  if (user.role !== 'member') throw new HttpError(403, 'Log in with your member account to buy data.');
+  const member = await requireApprovedMember(db, user);
+  return { user, member, memberId: user.memberId };
+}
+
+async function handleDataBuy({ request, env, db, fetchImpl }) {
+  const { member, memberId } = await requireMemberUser(request, env, db, fetchImpl);
+  const body = await readJson(request);
+  const requestId = typeof body.requestId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(body.requestId) ? body.requestId : '';
+  if (!requestId) throw new HttpError(400, 'Missing request id');
+  const recipient = toDataNumber(body.recipient);
+  if (!recipient) throw new HttpError(400, 'Enter a valid Ghana mobile number, e.g. 024 123 4567');
+  await rateLimit(db, 'data-buy', memberId, 20, 60 * 60 * 1000);
+
+  const catalogue = await getBundles(env, fetchImpl);
+  if (!catalogue.checkoutEnabled) throw new HttpError(503, catalogue.checkoutMessage || 'Data purchases are paused right now. Please try again later.', { code: 'data_paused' });
+  let bundle = catalogue.bundles.find(b => b.id === body.bundleId);
+  if (!bundle) {
+    bundle = (await getBundles(env, fetchImpl, true)).bundles.find(b => b.id === body.bundleId);
+    if (!bundle) throw new HttpError(400, 'That bundle is no longer available. Refresh and choose again.');
+  }
+  const numberNetwork = networkOf(recipient);
+  if (numberNetwork && numberNetwork !== bundle.network && body.ported !== true) {
+    throw new HttpError(400, `${formatLocal(recipient)} looks like a ${numberNetwork} number, but this is a ${bundle.network} bundle. Tick “This number has moved to ${bundle.network}” if it was ported.`, { code: 'network_mismatch' });
+  }
+  const method = ['mobile_money', 'card'].includes(body.method) ? body.method : 'mobile_money';
+  const payload = { bundleId: bundle.id, recipientNumber: recipient, method };
+  const email = cleanText(member.email, 254);
+  if (email && isValidEmail(email)) payload.email = email;
+
+  let res;
+  try {
+    res = await dataRequest(env, 'POST', '/orders', { body: payload, idempotencyKey: `myf-data-${requestId}`, fetchImpl });
+  } catch (e) {
+    throw dataHttpError(e);
+  }
+  const o = res?.order || {};
+  const checkoutUrl = typeof res?.checkoutUrl === 'string' && /^https:\/\/[^\s"'<>]+$/.test(res.checkoutUrl) ? res.checkoutUrl : '';
+  const accessCode = typeof res?.accessCode === 'string' && /^[A-Za-z0-9_-]{4,100}$/.test(res.accessCode) ? res.accessCode : null;
+  if (!ORDER_ID.test(String(o.id || '')) || !checkoutUrl) {
+    console.error('[api] unexpected data order response');
+    throw new HttpError(502, 'The payment could not be started. Please try again.');
+  }
+  const now = new Date().toISOString();
+  const record = {
+    id: o.id,
+    memberId,
+    memberName: cleanText(member.fullName, 120),
+    bundleId: bundle.id,
+    bundleLabel: cleanText(o.bundleLabel, 60) || bundle.label,
+    network: bundle.network,
+    size: bundle.size,
+    recipientNumber: recipient,
+    ported: body.ported === true,
+    method,
+    checkoutUrl,
+    ...providerOrderFields(o, { amountGhs: bundle.priceGhs }),
+    createdAt: now,
+    updatedAt: now
+  };
+  await db.set(`dataOrders/${o.id}`, record);
+  return json({ ok: true, order: dataOrderView(record), accessCode, checkoutUrl }, 201);
+}
+
+function formatLocal(n) {
+  const local = `0${String(n).slice(3)}`;
+  return `${local.slice(0, 3)} ${local.slice(3, 6)} ${local.slice(6)}`;
+}
+
+async function refreshDataOrder({ env, db, fetchImpl }, record) {
+  let data;
+  try {
+    data = await dataRequest(env, 'POST', `/orders/${encodeURIComponent(record.id)}/refresh`, { fetchImpl });
+  } catch (e) {
+    throw dataHttpError(e);
+  }
+  const update = { ...providerOrderFields(data?.order || {}, record), updatedAt: new Date().toISOString() };
+  await db.update(`dataOrders/${record.id}`, update);
+  return { ...record, ...update };
+}
+
+async function handleDataOrder({ request, env, db, fetchImpl }) {
+  const { memberId } = await requireMemberUser(request, env, db, fetchImpl);
+  const body = await readJson(request);
+  const id = typeof body.orderId === 'string' && ORDER_ID.test(body.orderId) ? body.orderId : '';
+  const record = id ? await db.get(`dataOrders/${id}`) : null;
+  if (!record || record.memberId !== memberId) throw new HttpError(404, 'Order not found');
+  if (FINAL_ORDER_STATES.has(record.orderStatus)) return json({ ok: true, order: dataOrderView(record) });
+  await rateLimit(db, 'data-check', memberId, 240, 60 * 60 * 1000);
+  return json({ ok: true, order: dataOrderView(await refreshDataOrder({ env, db, fetchImpl }, record)) });
+}
+
+async function handleDataOrders({ request, env, db, fetchImpl }) {
+  const { memberId } = await requireMemberUser(request, env, db, fetchImpl);
+  const rows = await db.query('dataOrders', [['memberId', '==', memberId]], 200);
+  rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  const list = rows.slice(0, 20);
+  // Re-check a few recent unfinished ones so a delivered bundle shows up without a click.
+  const recent = list.filter(o => !FINAL_ORDER_STATES.has(o.orderStatus)
+    && !(o.orderStatus === 'pending_payment' && ['failed', 'abandoned'].includes(o.paymentStatus))
+    && Date.now() - Date.parse(o.createdAt) < 2 * 86400000).slice(0, 3);
+  for (const o of recent) {
+    try { Object.assign(o, await refreshDataOrder({ env, db, fetchImpl }, o)); } catch { /* keep old status */ }
+  }
+  return json({ ok: true, orders: list.map(dataOrderView) });
+}
+
 // ----- scheduled & repeating messages -----
 // The provider only supports one-off scheduled sends, so each schedule keeps its next few
 // occurrences booked with ProfJero (POST /v1/sms/send with scheduleAt). Bookings are topped up
@@ -1699,7 +1884,11 @@ const routes = {
   'GET /api/admin/sms/schedules': handleAdminSmsSchedules,
   'POST /api/admin/sms/schedules/save': handleAdminSmsScheduleSave,
   'POST /api/admin/sms/schedules/toggle': handleAdminSmsScheduleToggle,
-  'POST /api/admin/sms/schedules/delete': handleAdminSmsScheduleDelete
+  'POST /api/admin/sms/schedules/delete': handleAdminSmsScheduleDelete,
+  'POST /api/data/bundles': handleDataBundles,
+  'POST /api/data/buy': handleDataBuy,
+  'POST /api/data/order': handleDataOrder,
+  'POST /api/data/orders': handleDataOrders
 };
 
 export async function handle(request, env = {}, { fetchImpl = fetch, waitUntil = null } = {}) {

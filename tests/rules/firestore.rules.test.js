@@ -48,6 +48,7 @@ beforeEach(async () => {
     await setDoc(doc(db, 'dailyWords', '2099-01-01'), { text: 'Future word', publishAt: future });
     await setDoc(doc(db, 'smsPayments', 'pja1'), { status: 'pending' });
     await setDoc(doc(db, 'smsSchedules', 's1'), { name: 'Christmas' });
+    await setDoc(doc(db, 'dataOrders', 'o1'), { memberId: 'alice', orderStatus: 'delivered' });
     await setDoc(doc(db, 'notifications', 'n1'), { title: 'x' });
     await setDoc(doc(db, 'pinResetRequests', 'r1'), { memberId: 'alice', status: 'pending' });
     await setDoc(doc(db, 'users', 'super1'), { role: 'super_admin', email: 'boss@x.com' });
@@ -104,12 +105,14 @@ test('scheduled and draft content stays hidden until it goes live (admins see ev
   await assertFails(setDoc(doc(member('alice'), 'dailyWords', '2026-12-25'), { text: 'x', publishAt: null }));
 });
 
-test('SMS top-ups and scheduled messages are server-only', async () => {
+test('SMS top-ups, scheduled messages and data orders are server-only', async () => {
   for (const db of [visitor(), member('alice'), superAdmin(), branchAdmin()]) {
     await assertFails(getDoc(doc(db, 'smsPayments', 'pja1')));
     await assertFails(setDoc(doc(db, 'smsPayments', 'pja2'), { status: 'success' }));
     await assertFails(getDoc(doc(db, 'smsSchedules', 's1')));
     await assertFails(setDoc(doc(db, 'smsSchedules', 's2'), { name: 'x' }));
+    await assertFails(getDoc(doc(db, 'dataOrders', 'o1')));
+    await assertFails(setDoc(doc(db, 'dataOrders', 'o2'), { memberId: 'alice', orderStatus: 'delivered' }));
   }
 });
 

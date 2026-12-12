@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>MYF Asamankese | Buy Data</title>
+  <meta name="description" content="Buy MTN, Telecel and AirtelTigo data bundles. Pay with Mobile Money or card.">
+  <meta name="theme-color" content="#1b1357">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.json">
+  <script src="assets/install.js" data-app-name="MYF Connect" data-app-id="members" data-icon="icons/icon-192.png"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="assets/app.css">
+  <style>
+    .data-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-areas: "buy sum" "orders sum"; gap: 1.5rem; align-items: start; }
+    .data-layout > .buy-card { grid-area: buy; }
+    .data-layout > .summary { grid-area: sum; }
+    .data-layout > .orders-card { grid-area: orders; }
+    @media (max-width: 960px) { .data-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "buy" "sum" "orders"; gap: 1rem; } }
+    .step-title { display: flex; align-items: center; gap: .6rem; font-size: 1rem; margin: 0 0 .9rem; }
+    .step-title .n { width: 26px; height: 26px; border-radius: 50%; background: var(--navy-700); color: #fff; font-size: .8rem; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .buy-section + .buy-section { margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+    .phone-row { display: flex; gap: .6rem; align-items: center; }
+    .phone-row input { flex: 1; min-width: 0; letter-spacing: .02em; }
+    .net-chip { display: inline-flex; align-items: center; gap: .35rem; font-size: .78rem; font-weight: 700; padding: .3rem .65rem; border-radius: 999px; white-space: nowrap; }
+    .net-MTN { background: #fff5c2; color: #6b5800; }
+    .net-Telecel { background: #fde8e8; color: #a3151b; }
+    .net-AirtelTigo { background: #e6effd; color: #1d4aa6; }
+    .net-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    .net-dot.MTN { background: #f5c400; } .net-dot.Telecel { background: #e0262f; } .net-dot.AirtelTigo { background: #2f6fe0; }
+    .net-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-bottom: 1rem; }
+    .net-tab { display: flex; align-items: center; justify-content: center; gap: .45rem; min-height: 46px; padding: .5rem; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; font: inherit; font-weight: 600; font-size: .92rem; color: var(--ink-2); cursor: pointer; transition: border-color .15s, background .15s; }
+    .net-tab:hover { border-color: var(--navy-500); }
+    .net-tab[aria-pressed="true"] { border-color: var(--navy-700); background: var(--navy-50); color: var(--navy-800); box-shadow: inset 0 0 0 1px var(--navy-700); }
+    .bundle-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: .65rem; }
+    .bundle { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: .15rem; padding: .85rem .9rem; min-height: 84px; text-align: left; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; font: inherit; color: var(--ink); cursor: pointer; transition: border-color .15s, transform .15s, box-shadow .15s; }
+    .bundle:hover { border-color: var(--navy-500); transform: translateY(-1px); box-shadow: var(--shadow-sm); }
+    .bundle .size { font-family: var(--font-display, inherit); font-size: 1.35rem; font-weight: 800; color: var(--navy-800); line-height: 1.1; }
+    .bundle .price { font-size: .9rem; font-weight: 600; color: var(--ink-2); }
+    .bundle .tick { position: absolute; top: .55rem; right: .6rem; color: var(--navy-700); display: none; }
+    .bundle[aria-pressed="true"] { border-color: var(--navy-700); background: var(--navy-50); box-shadow: inset 0 0 0 1px var(--navy-700); }
+    .bundle[aria-pressed="true"] .tick { display: block; }
+    .bundle:disabled { cursor: default; transform: none; }
+    .methods { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+    .method { display: flex; align-items: center; gap: .6rem; padding: .75rem .9rem; min-height: 52px; border: 1.5px solid var(--line); border-radius: 12px; cursor: pointer; font-weight: 600; font-size: .92rem; }
+    .method input { width: 18px; height: 18px; accent-color: var(--navy-700); margin: 0; }
+    .method:has(input:checked) { border-color: var(--navy-700); background: var(--navy-50); }
+    .method i { color: var(--navy-600); }
+    .port-warn { margin-top: .75rem; }
+    .port-warn label { display: flex; gap: .55rem; align-items: flex-start; margin-top: .5rem; font-weight: 600; cursor: pointer; }
+    .port-warn input { width: 18px; height: 18px; margin-top: .1rem; accent-color: var(--warning); flex-shrink: 0; }
+    .summary { position: sticky; top: 88px; }
+    .summary dl { display: grid; grid-template-columns: auto 1fr; gap: .55rem 1rem; margin: 0 0 1.1rem; font-size: .92rem; }
+    .summary dt { color: var(--ink-3); }
+    .summary dd { margin: 0; text-align: right; font-weight: 600; word-break: break-word; }
+    .summary .total { display: flex; justify-content: space-between; align-items: baseline; padding-top: .9rem; margin-bottom: 1rem; border-top: 1px dashed var(--line); }
+    .summary .total strong { font-size: 1.6rem; font-family: var(--font-display, inherit); color: var(--navy-800); }
+    .secure-note { display: flex; gap: .5rem; align-items: flex-start; font-size: .78rem; color: var(--ink-3); margin: .85rem 0 0; }
+    .orders-list { list-style: none; margin: 0; padding: 0; }
+    .order-row { display: flex; gap: .85rem; align-items: center; padding: .85rem 0; border-top: 1px solid var(--line); }
+    .order-row:first-child { border-top: 0; padding-top: 0; }
+    .order-row .ico { width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 1.05rem; }
+    .order-row .info { flex: 1; min-width: 0; }
+    .order-row .info strong { display: block; font-size: .95rem; }
+    .order-row .info span { font-size: .8rem; color: var(--ink-3); }
+    .order-row .side { display: flex; flex-direction: column; align-items: flex-end; gap: .35rem; flex-shrink: 0; }
+    .badge-red { background: var(--danger-bg); color: var(--danger); }
+    .badge-grey { background: #eeedf3; color: var(--ink-2); }
+    .progress { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin: 1.25rem 0; list-style: none; padding: 0; }
+    .progress li { display: flex; flex-direction: column; align-items: center; gap: .35rem; font-size: .75rem; font-weight: 600; color: var(--ink-3); text-align: center; }
+    .progress li i { font-size: 1.35rem; color: #c9c6dc; }
+    .progress li.done i { color: var(--success); }
+    .progress li.active i { color: var(--navy-600); }
+    .progress li.bad i { color: var(--danger); }
+    .status-hero { text-align: center; }
+    .status-hero .big { width: 68px; height: 68px; border-radius: 50%; margin: 0 auto .85rem; display: flex; align-items: center; justify-content: center; font-size: 1.8rem; }
+    .status-hero h3 { margin: 0 0 .3rem; font-size: 1.2rem; }
+    .bg-green { background: var(--success-bg); color: var(--success); }
+    .bg-yellow { background: var(--warning-bg); color: var(--warning); }
+    .bg-navy { background: var(--navy-50); color: var(--navy-600); }
+    .bg-red { background: var(--danger-bg); color: var(--danger); }
+    .bg-grey { background: #eeedf3; color: var(--ink-2); }
+    .skeleton-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: .65rem; }
+    .skeleton-grid .skeleton { height: 84px; border-radius: 14px; }
+    @media (max-width: 600px) {
+      .card-pad.buy-card { padding: 1.1rem; }
+      .bundle-grid, .skeleton-grid { grid-template-columns: repeat(2, 1fr); }
+      .net-tab { font-size: .85rem; gap: .35rem; padding: .4rem .3rem; }
+      .methods { grid-template-columns: 1fr; }
+      .summary { position: static; }
+      .order-row { flex-wrap: wrap; }
+      .order-row .side { flex-direction: row; align-items: center; width: 100%; justify-content: space-between; padding-left: calc(42px + .85rem); }
+    }
+    @media (max-width: 340px) { .bundle-grid, .skeleton-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header id="site-header" class="site-header"><div class="inner"></div></header>
+
+  <section class="page-head">
+    <div class="inner"><h1>Buy Data</h1><p>MTN, Telecel and AirtelTigo bundles, delivered to any number in minutes. Pay with Mobile Money or card.</p></div>
+  </section>
+
+  <main id="main" class="container">
+    <div id="app"><div class="card card-pad center muted"><span class="spinner" aria-hidden="true"></span> Loading bundles…</div></div>
+  </main>
+
+  <footer id="site-footer" class="site-footer"></footer>
+
+  <script type="module">
+    import { db, renderShell, esc, api, toast, setBusy, openModal, formatDate } from './assets/core.js';
+    import { doc, getDoc } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+
+    const PREFIXES = {
+      MTN: ['24', '25', '53', '54', '55', '59'],
+      Telecel: ['20', '50'],
+      AirtelTigo: ['26', '27', '56', '57']
+    };
+    const NETWORKS = Object.keys(PREFIXES);
+    const PENDING_KEY = 'myfDataPending';
+    const app = document.getElementById('app');
+    const session = await renderShell('data');
+
+    const state = {
+      catalogue: null, network: null, bundleId: null, number: '', method: 'mobile_money', ported: false,
+      orders: [], attempt: null
+    };
+
+    // ---------- helpers ----------
+    function toNumber(input) {
+      let p = String(input || '').trim().replace(/[\s\-().]/g, '');
+      if (p.startsWith('+')) p = p.slice(1);
+      if (p.startsWith('00')) p = p.slice(2);
+      if (/^0\d{9}$/.test(p)) p = `233${p.slice(1)}`;
+      else if (/^\d{9}$/.test(p)) p = `233${p}`;
+      return /^233[2-5]\d{8}$/.test(p) ? p : '';
+    }
+    const networkOf = n => { const p = toNumber(n).slice(3, 5); return p ? NETWORKS.find(k => PREFIXES[k].includes(p)) || null : null; };
+    const local = n => { const l = `0${String(n).slice(3)}`; return `${l.slice(0, 3)} ${l.slice(3, 6)} ${l.slice(6)}`; };
+    const cedis = v => `GH₵ ${Number(v).toFixed(2)}`;
+    const netChip = net => net ? `<span class="net-chip net-${esc(net)}"><span class="net-dot ${esc(net)}" aria-hidden="true"></span>${esc(net)}</span>` : '';
+    const selectedBundle = () => state.catalogue?.bundles.find(b => b.id === state.bundleId) || null;
+    const newRequestId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, '').slice(0, 40);
+    const store = {
+      get() { try { return JSON.parse(localStorage.getItem(PENDING_KEY) || 'null'); } catch { return null; } },
+      set(v) { try { v ? localStorage.setItem(PENDING_KEY, JSON.stringify(v)) : localStorage.removeItem(PENDING_KEY); } catch { /* ignore */ } }
+    };
+
+    function orderStatus(o) {
+      const paid = o.paymentStatus === 'paid';
+      const unpaid = o.orderStatus === 'pending_payment' && ['failed', 'abandoned'].includes(o.paymentStatus);
+      if (o.orderStatus === 'delivered') return { key: 'delivered', label: 'Delivered', badge: 'badge-green', bg: 'bg-green', icon: 'fa-circle-check', final: true };
+      if (o.orderStatus === 'refunded') return { key: 'refunded', label: 'Refunded', badge: 'badge-navy', bg: 'bg-navy', icon: 'fa-rotate-left', final: true };
+      if (o.orderStatus === 'failed') return { key: 'failed', label: 'Not delivered', badge: 'badge-red', bg: 'bg-red', icon: 'fa-circle-xmark', final: true };
+      if (unpaid) return { key: 'unpaid', label: 'Payment not completed', badge: 'badge-grey', bg: 'bg-grey', icon: 'fa-circle-xmark', final: true };
+      if (paid) return { key: 'sending', label: 'Sending data…', badge: 'badge-yellow', bg: 'bg-yellow', icon: 'fa-hourglass-half', final: false };
+      if (o.orderStatus === 'pending_payment') return { key: 'awaiting', label: 'Awaiting payment', badge: 'badge-yellow', bg: 'bg-yellow', icon: 'fa-clock', final: false };
+      return { key: 'confirming', label: 'Confirming payment…', badge: 'badge-navy', bg: 'bg-navy', icon: 'fa-spinner fa-spin', final: false };
+    }
+
+    // ---------- loading ----------
+    async function loadCatalogue() {
+      const data = await api('data/bundles');
+      state.catalogue = data;
+    }
+
+    async function loadOrders() {
+      if (!session) return;
+      try {
+        const { orders } = await api('data/orders', {}, { authed: true });
+        state.orders = orders || [];
+      } catch { /* list stays as it was */ }
+      renderOrders();
+    }
+
+    async function prefillNumber() {
+      if (!session) return;
+      try {
+        const snap = await getDoc(doc(db, 'members', session.memberId));
+        const phone = snap.exists() ? snap.data().contact : '';
+        if (phone && !state.number && toNumber(phone)) {
+          state.number = toNumber(phone);
+          const input = document.getElementById('dataNumber');
+          if (input && !input.value) { input.value = local(state.number); onNumberChange(); }
+        }
+      } catch { /* member can type it */ }
+    }
+
+    // ---------- rendering ----------
+    function render() {
+      const c = state.catalogue;
+      if (!c.bundles.length) {
+        app.innerHTML = `<div class="card card-pad empty center"><i class="fa-solid fa-wifi" aria-hidden="true" style="font-size:2rem;color:var(--ink-3)"></i><p class="muted mt-1">No data bundles are on sale right now. Please check back later.</p></div>`;
+        return;
+      }
+      if (!state.network || !c.networks.includes(state.network)) state.network = c.networks[0];
+      app.innerHTML = `
+        ${c.checkoutEnabled ? '' : `<div class="alert alert-warning" role="status" style="margin-bottom:1rem"><i class="fa-solid fa-circle-pause" aria-hidden="true"></i> <span>${esc(c.checkoutMessage || 'Data purchases are paused right now. You can still see the prices.')}</span></div>`}
+        <div class="data-layout">
+            <section class="card card-pad buy-card" aria-label="Choose a bundle">
+              ${session ? `
+              <div class="buy-section">
+                <h2 class="step-title"><span class="n">1</span> Who gets the data?</h2>
+                <div class="field" id="numberField">
+                  <label for="dataNumber">Phone number</label>
+                  <div class="phone-row">
+                    <input id="dataNumber" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 123 4567" value="${state.number ? esc(local(state.number)) : ''}" aria-describedby="numberHint numberError">
+                    <span id="numberNet" aria-live="polite"></span>
+                  </div>
+                  <div class="hint" id="numberHint">Your own number or anyone else’s. Any Ghana number works.</div>
+                  <div class="error-text" id="numberError">Enter a valid Ghana mobile number, e.g. 024 123 4567.</div>
+                </div>
+              </div>` : ''}
+              <div class="buy-section">
+                <h2 class="step-title">${session ? '<span class="n">2</span> ' : ''}Choose a bundle</h2>
+                <div class="net-tabs" role="group" aria-label="Network">
+                  ${c.networks.map(n => `<button type="button" class="net-tab" data-net="${esc(n)}" aria-pressed="${n === state.network}"><span class="net-dot ${esc(n)}" aria-hidden="true"></span>${esc(n)}</button>`).join('')}
+                </div>
+                <div class="bundle-grid" id="bundleGrid" role="group" aria-label="Bundles"></div>
+                <div id="portWarn"></div>
+              </div>
+              ${session ? `
+              <div class="buy-section">
+                <h2 class="step-title"><span class="n">3</span> How will you pay?</h2>
+                <div class="methods" role="radiogroup" aria-label="Payment method">
+                  <label class="method"><input type="radio" name="method" value="mobile_money" ${state.method === 'mobile_money' ? 'checked' : ''}><i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i> Mobile Money</label>
+                  <label class="method"><input type="radio" name="method" value="card" ${state.method === 'card' ? 'checked' : ''}><i class="fa-regular fa-credit-card" aria-hidden="true"></i> Debit / credit card</label>
+                </div>
+              </div>` : ''}
+            </section>
+            ${session ? `
+            <section class="card card-pad orders-card" aria-labelledby="ordersTitle">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;margin-bottom:1rem">
+                <h2 id="ordersTitle" style="margin:0;font-size:1.05rem">My data orders</h2>
+                <button type="button" class="btn btn-ghost btn-sm" id="refreshOrders"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Refresh</button>
+              </div>
+              <div id="orders"><p class="muted small center"><span class="spinner" aria-hidden="true"></span> Loading…</p></div>
+            </section>` : ''}
+          <aside class="card card-pad summary" aria-labelledby="summaryTitle" id="summary"></aside>
+        </div>`;
+
+      app.querySelectorAll('.net-tab').forEach(b => b.addEventListener('click', () => {
+        state.network = b.dataset.net;
+        if (selectedBundle()?.network !== state.network) state.bundleId = null;
+        state.ported = false;
+        app.querySelectorAll('.net-tab').forEach(t => t.setAttribute('aria-pressed', String(t === b)));
+        renderBundles();
+        renderWarn();
+        renderSummary();
+      }));
+      const input = document.getElementById('dataNumber');
+      if (input) {
+        input.addEventListener('input', onNumberChange);
+        input.addEventListener('blur', () => {
+          const n = toNumber(input.value);
+          document.getElementById('numberField').classList.toggle('invalid', Boolean(input.value.trim()) && !n);
+          if (n) input.value = local(n);
+        });
+      }
+      app.querySelectorAll('input[name="method"]').forEach(r => r.addEventListener('change', () => { state.method = r.value; renderSummary(); }));
+      document.getElementById('refreshOrders')?.addEventListener('click', async e => {
+        setBusy(e.currentTarget, true, 'Refreshing…');
+        await loadOrders();
+        setBusy(e.currentTarget, false);
+      });
+      renderNumberNet();
+      renderBundles();
+      renderWarn();
+      renderSummary();
+      renderOrders();
+    }
+
+    function renderBundles() {
+      const grid = document.getElementById('bundleGrid');
+      const list = state.catalogue.bundles.filter(b => b.network === state.network);
+      grid.innerHTML = list.map(b => `
+        <button type="button" class="bundle" data-id="${esc(b.id)}" aria-pressed="${b.id === state.bundleId}" aria-label="${esc(`${b.network} ${b.size} for ${cedis(b.priceGhs)}`)}">
+          <i class="fa-solid fa-circle-check tick" aria-hidden="true"></i>
+          <span class="size">${esc(b.size)}</span>
+          <span class="price">${esc(cedis(b.priceGhs))}</span>
+        </button>`).join('') || '<p class="muted small">No bundles for this network right now.</p>';
+      grid.querySelectorAll('.bundle').forEach(btn => btn.addEventListener('click', () => {
+        if (!session) {
+          openModal({
+            title: 'Log in to buy data',
+            body: '<div class="modal-body"><p style="margin:0">Data bundles can be bought by approved MYF members. Log in with your phone number and PIN to continue.</p></div>',
+            footer: '<a class="btn btn-ghost" href="register.html">Join MYF</a><a class="btn btn-primary" href="login.html?next=data.html">Log in</a>'
+          });
+          return;
+        }
+        state.bundleId = btn.dataset.id;
+        grid.querySelectorAll('.bundle').forEach(x => x.setAttribute('aria-pressed', String(x === btn)));
+        renderWarn();
+        renderSummary();
+        if (window.matchMedia('(max-width: 960px)').matches) {
+          document.getElementById('summary').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }));
+    }
+
+    function onNumberChange() {
+      const input = document.getElementById('dataNumber');
+      state.number = toNumber(input.value);
+      if (state.number) document.getElementById('numberField').classList.remove('invalid');
+      const net = networkOf(state.number);
+      if (net && net !== state.network && !selectedBundle() && state.catalogue.networks.includes(net)) {
+        // Jump to the number's network while the member hasn't picked a bundle yet.
+        state.network = net;
+        app.querySelectorAll('.net-tab').forEach(t => t.setAttribute('aria-pressed', String(t.dataset.net === net)));
+        renderBundles();
+      }
+      state.ported = false;
+      renderNumberNet();
+      renderWarn();
+      renderSummary();
+    }
+
+    function renderNumberNet() {
+      const slot = document.getElementById('numberNet');
+      if (slot) slot.innerHTML = netChip(networkOf(state.number));
+    }
+
+    function mismatch() {
+      const b = selectedBundle();
+      const net = networkOf(state.number);
+      return b && net && net !== b.network ? { from: net, to: b.network } : null;
+    }
+
+    function renderWarn() {
+      const box = document.getElementById('portWarn');
+      if (!box) return;
+      const m = session && mismatch();
+      box.innerHTML = m ? `
+        <div class="alert alert-warning port-warn" role="alert">
+          <div>
+            <strong>${esc(local(state.number))} looks like a ${esc(m.from)} number.</strong>
+            This is a ${esc(m.to)} bundle, so it only works if the number now uses ${esc(m.to)}.
+            <label><input type="checkbox" id="portedBox" ${state.ported ? 'checked' : ''}> This number has moved to ${esc(m.to)}</label>
+          </div>
+        </div>` : '';
+      document.getElementById('portedBox')?.addEventListener('change', e => { state.ported = e.target.checked; renderSummary(); });
+    }
+
+    function renderSummary() {
+      const box = document.getElementById('summary');
+      const b = selectedBundle();
+      if (!session) {
+        box.innerHTML = `
+          <h2 id="summaryTitle" style="font-size:1.05rem"><i class="fa-solid fa-lock" aria-hidden="true" style="color:var(--navy-500)"></i> For MYF members</h2>
+          <p class="muted small">Approved members can buy data for themselves, family and friends right here. Pay with Mobile Money or card, and the bundle arrives in minutes.</p>
+          <a class="btn btn-primary btn-block" href="login.html?next=data.html"><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i> Log in to buy</a>
+          <a class="btn btn-ghost btn-block mt-1" href="register.html">Not a member yet? Join MYF</a>`;
+        return;
+      }
+      const m = mismatch();
+      const ready = Boolean(b && state.number && state.catalogue.checkoutEnabled && (!m || state.ported));
+      box.innerHTML = `
+        <h2 id="summaryTitle" style="font-size:1.05rem;margin-bottom:1rem">Order summary</h2>
+        <dl>
+          <dt>Bundle</dt><dd>${b ? `${esc(b.network)} ${esc(b.size)}` : '<span class="muted">Choose a bundle</span>'}</dd>
+          <dt>Send to</dt><dd>${state.number ? esc(local(state.number)) : '<span class="muted">Enter a number</span>'}</dd>
+          <dt>Pay with</dt><dd>${state.method === 'card' ? 'Card' : 'Mobile Money'}</dd>
+        </dl>
+        <div class="total"><span class="muted">Total</span><strong>${b ? esc(cedis(b.priceGhs)) : 'GH₵ 0.00'}</strong></div>
+        <button type="button" class="btn btn-accent btn-block" id="payBtn" ${ready ? '' : 'disabled'}>
+          <i class="fa-solid fa-lock" aria-hidden="true"></i> ${b ? `Pay ${esc(cedis(b.priceGhs))}` : 'Pay'}
+        </button>
+        <p class="secure-note"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>Secure payment by Paystack. Bundles are supplied by ProfJero Connect and usually arrive within a few minutes.</span></p>`;
+      document.getElementById('payBtn').addEventListener('click', pay);
+    }
+
+    function renderOrders() {
+      const box = document.getElementById('orders');
+      if (!box) return;
+      if (!state.orders.length) {
+        box.innerHTML = '<p class="muted small" style="margin:0">Your data purchases will show here.</p>';
+        return;
+      }
+      box.innerHTML = `<ul class="orders-list">${state.orders.map(o => {
+        const s = orderStatus(o);
+        return `
+          <li class="order-row">
+            <span class="ico ${s.bg}" aria-hidden="true"><i class="fa-solid ${s.icon}"></i></span>
+            <div class="info">
+              <strong>${esc(o.bundleLabel || `${o.network} ${o.size || ''}`)}</strong>
+              <span>${esc(local(o.recipientNumber))} · ${esc(cedis(o.amountGhs))} · ${esc(formatDate(o.createdAt, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</span>
+            </div>
+            <div class="side">
+              <span class="badge ${s.badge}">${esc(s.label)}</span>
+              ${s.key === 'awaiting' && o.checkoutUrl
+                ? `<button type="button" class="link-btn small" data-pay="${esc(o.id)}">Complete payment</button>`
+                : `<button type="button" class="link-btn small" data-track="${esc(o.id)}">Details</button>`}
+            </div>
+          </li>`;
+      }).join('')}</ul>`;
+      box.querySelectorAll('[data-track]').forEach(b => b.addEventListener('click', () => trackOrder(b.dataset.track)));
+      box.querySelectorAll('[data-pay]').forEach(b => b.addEventListener('click', () => {
+        const o = state.orders.find(x => x.id === b.dataset.pay);
+        if (o?.checkoutUrl) { store.set({ id: o.id, at: Date.now() }); location.assign(o.checkoutUrl); }
+      }));
+    }
+
+    function upsertOrder(o) {
+      const i = state.orders.findIndex(x => x.id === o.id);
+      if (i >= 0) state.orders[i] = o; else state.orders.unshift(o);
+      renderOrders();
+    }
+
+    // ---------- payment ----------
+    let paystackPromise = null;
+    function loadPaystack(ms = 8000) {
+      if (window.PaystackPop) return Promise.resolve(true);
+      if (!paystackPromise) {
+        paystackPromise = new Promise(resolve => {
+          const s = document.createElement('script');
+          s.src = 'https://js.paystack.co/v2/inline.js';
+          s.async = true;
+          const t = setTimeout(() => resolve(false), ms);
+          s.onload = () => { clearTimeout(t); resolve(Boolean(window.PaystackPop)); };
+          s.onerror = () => { clearTimeout(t); resolve(false); };
+          document.head.appendChild(s);
+        }).then(ok => { if (!ok) paystackPromise = null; return ok; });
+      }
+      return paystackPromise;
+    }
+
+    /** Opens Paystack over the page; falls back to the hosted checkout page. */
+    async function checkout(accessCode, checkoutUrl, orderId) {
+      const redirect = () => { store.set({ id: orderId, at: Date.now() }); location.assign(checkoutUrl); return 'redirected'; };
+      if (!accessCode || !(await loadPaystack())) return redirect();
+      return new Promise(resolve => {
+        try {
+          new window.PaystackPop().resumeTransaction(accessCode, {
+            onSuccess: () => resolve('paid'),
+            onCancel: () => resolve('closed'),
+            onError: () => resolve(redirect())
+          });
+        } catch {
+          resolve(redirect());
+        }
+      });
+    }
+
+    async function pay(e) {
+      const btn = e.currentTarget;
+      const b = selectedBundle();
+      if (!b || !state.number) return;
+      const signature = `${b.id}|${state.number}|${state.method}`;
+      if (state.attempt?.signature !== signature) state.attempt = { signature, requestId: newRequestId() };
+      setBusy(btn, true, 'Starting payment…');
+      try {
+        const res = await api('data/buy', {
+          requestId: state.attempt.requestId, bundleId: b.id, recipient: state.number, method: state.method, ported: state.ported
+        }, { authed: true });
+        upsertOrder(res.order);
+        const outcome = await checkout(res.accessCode, res.checkoutUrl, res.order.id);
+        if (outcome === 'redirected') return;
+        setBusy(btn, false);
+        // A closed popup keeps the same request id, so paying again resumes the same order.
+        if (outcome === 'paid') { state.attempt = null; trackOrder(res.order.id, res.order); }
+        else toast('Payment window closed. Nothing was charged. You can pay whenever you’re ready.', 'info');
+      } catch (err) {
+        setBusy(btn, false);
+        if (err.data?.code === 'network_mismatch') { state.ported = false; renderWarn(); }
+        toast(err.message, 'error', 7000);
+      }
+    }
+
+    // ---------- tracking ----------
+    function statusBody(o) {
+      const s = orderStatus(o);
+      const paidState = o.paymentStatus === 'paid' ? 'done' : s.key === 'unpaid' ? 'bad' : 'active';
+      const sendState = s.key === 'delivered' ? 'done' : ['failed', 'refunded'].includes(s.key) ? 'bad' : s.key === 'sending' ? 'active' : '';
+      const lastState = s.key === 'delivered' || s.key === 'refunded' ? 'done' : '';
+      const icon = st => st === 'done' ? 'fa-circle-check' : st === 'bad' ? 'fa-circle-xmark' : st === 'active' ? 'fa-circle-dot' : 'fa-circle';
+      const note = s.key === 'sending'
+        ? 'Your payment is confirmed and the order has gone to the network. Most bundles arrive within a few minutes. You can close this window.'
+        : s.key === 'awaiting' || s.key === 'confirming' ? 'Waiting for the payment to be confirmed…'
+          : s.key === 'unpaid' ? 'The payment was not completed, so nothing was charged. You can start a new order.'
+            : s.key === 'failed' ? 'The bundle could not be delivered. If you were charged, the money will be refunded.' : '';
+      return `
+        <div class="status-hero">
+          <div class="big ${s.bg}" aria-hidden="true"><i class="fa-solid ${s.icon}"></i></div>
+          <h3>${esc(s.key === 'delivered' ? 'Data delivered' : s.label)}</h3>
+          <p class="muted" style="margin:0">${esc(o.bundleLabel || '')} to <strong>${esc(local(o.recipientNumber))}</strong></p>
+          ${o.message ? `<p class="small mt-1">${esc(o.message)}</p>` : note ? `<p class="small muted mt-1">${esc(note)}</p>` : ''}
+        </div>
+        <ol class="progress" aria-label="Order progress">
+          <li class="${paidState}"><i class="fa-solid ${icon(paidState)}" aria-hidden="true"></i>Paid</li>
+          <li class="${sendState}"><i class="fa-solid ${icon(sendState)}" aria-hidden="true"></i>Sending</li>
+          <li class="${lastState}"><i class="fa-solid ${icon(lastState)}" aria-hidden="true"></i>${s.key === 'refunded' ? 'Refunded' : 'Delivered'}</li>
+        </ol>
+        <dl class="info-list small">
+          <dt>Amount</dt><dd>${esc(cedis(o.amountGhs))}</dd>
+          <dt>Order ID</dt><dd style="font-family:ui-monospace,monospace;font-size:.8rem">${esc(o.id)}</dd>
+          <dt>Ordered</dt><dd>${esc(formatDate(o.createdAt, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}</dd>
+        </dl>`;
+    }
+
+    function trackOrder(id, initial) {
+      let order = initial || state.orders.find(o => o.id === id) || null;
+      let timer = null;
+      let closed = false;
+      const started = Date.now();
+      openModal({
+        title: 'Data order',
+        body: `<div class="modal-body" id="trackBody" aria-live="polite">${order ? statusBody(order) : '<p class="center muted"><span class="spinner" aria-hidden="true"></span> Checking your order…</p>'}</div>`,
+        footer: '<button type="button" class="btn btn-primary" data-close>Done</button>',
+        onClose: () => { closed = true; clearTimeout(timer); }
+      });
+      const tick = async () => {
+        try {
+          const res = await api('data/order', { orderId: id }, { authed: true });
+          order = res.order;
+          upsertOrder(order);
+          if (closed) return;
+          const body = document.getElementById('trackBody');
+          if (body) body.innerHTML = statusBody(order);
+          if (orderStatus(order).final) { store.set(null); return; }
+        } catch (err) {
+          if (closed) return;
+          if (err.status === 404) { document.getElementById('trackBody').innerHTML = '<p class="muted center">We couldn’t find this order.</p>'; return; }
+        }
+        const age = Date.now() - started;
+        if (age > 30 * 60 * 1000) return;
+        timer = setTimeout(tick, age < 2 * 60 * 1000 ? 4000 : 15000);
+      };
+      tick();
+    }
+
+    // ---------- start ----------
+    try {
+      await loadCatalogue();
+    } catch (err) {
+      app.innerHTML = `<div class="card card-pad center"><p class="muted">${esc(err.message || 'Could not load data bundles.')}</p><button type="button" class="btn btn-primary mt-1" onclick="location.reload()"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Try again</button></div>`;
+      throw err;
+    }
+    render();
+    prefillNumber();
+    loadOrders();
+    // Back from Paystack's hosted checkout page (or the app was reopened): show the order's progress.
+    const pending = session && store.get();
+    if (pending && /^[A-Za-z0-9_-]{4,100}$/.test(pending.id || '') && Date.now() - (pending.at || 0) < 2 * 86400000) {
+      store.set(null);
+      trackOrder(pending.id);
+    }
+  </script>
+</body>
+</html>

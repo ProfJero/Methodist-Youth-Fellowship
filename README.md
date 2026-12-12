@@ -17,6 +17,8 @@ Firebase (Firestore + Auth) for data, Cloudinary for images and ProfJero Connect
 | Announcements, daily devotion, word for today (once their publish time has passed) | ✅ | ✅ | ✅ | ✅ |
 | Scheduled and draft content | ❌ | ❌ | ❌ | ✅ |
 | Register / reset PIN (SMS code or admin request) | ✅ | ✅ | ✅ | – |
+| Data bundle prices | ✅ | ✅ | ✅ | ✅ |
+| Buy data bundles (own orders only) | ❌ | ❌ | ✅ | – |
 | Send bulk SMS, text a new PIN to a member | ❌ | ❌ | ❌ | ✅ (branch admins: own branch) |
 | Member directory, profiles, chat, presence | ❌ | ❌ (own record only) | ✅ approved members only | ✅ |
 | PIN hashes | ❌ | ❌ | ❌ | write only |
@@ -88,6 +90,21 @@ The API key stays on the server; browsers only call `/api/...`.
   passwords shown as `****`. Note that ProfJero's own dashboard still shows the full text it delivered.
 * Limits: registration texts are capped at 300 a day (protects the wallet from fake sign-ups); codes 3 per
   number and 5 per device per hour.
+
+### Data bundles (member site)
+Members buy MTN, Telecel and AirtelTigo data on **Buy Data** (`members/data.html`, also in the menu and on
+the home page). Bundles and prices come live from ProfJero Connect's public data service (the same one behind
+profjeroconnect.pages.dev/data), so price changes there show up here within 5 minutes. No API key is needed.
+* Visitors can see the prices; approved members can buy, for their own number (filled in for them) or anyone
+  else's. The network is detected from the number; buying a bundle for another network needs the member to
+  tick "This number has moved to …" (ported numbers).
+* Payment is by Paystack (Mobile Money or card) in a popup on the page. If the popup can't load, the member is
+  sent to Paystack's checkout page and sees the order's progress when they come back.
+* The order goes to ProfJero Connect, which collects the money and delivers the data. MYF keeps a copy of each
+  order (`dataOrders`, server-only) so members see **My data orders** with live status (paid → sending →
+  delivered). Retrying a closed payment re-uses the same order; members are limited to 20 orders an hour.
+* API: `POST /api/data/bundles`, `/api/data/buy`, `/api/data/order`, `/api/data/orders`.
+  `PROFJERO_DATA_BASE_URL` (optional) points it at a different ProfJero server.
 
 ### Content scheduling
 * **Announcements:** formatted text (bold, italic, underline, fonts, sizes, colours, lists, alignment, links).
