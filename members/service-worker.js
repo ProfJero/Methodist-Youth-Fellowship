@@ -2,12 +2,12 @@
 // HTML: network-first (always fresh when online, cached copy offline).
 // Same-origin static assets: stale-while-revalidate.
 // API calls, Firebase and other cross-origin requests are never cached.
-const VERSION = 'myf-v5';
+const VERSION = 'myf-v6';
 const STATIC_CACHE = `${VERSION}-static`;
 const PAGES_CACHE = `${VERSION}-pages`;
 
 const PRECACHE = [
-  '/', '/index.html', '/login.html', '/register.html', '/directory.html', '/profile.html', '/offline.html',
+  '/', '/index.html', '/login.html', '/register.html', '/directory.html', '/profile.html', '/data.html', '/offline.html',
   '/assets/app.css', '/assets/core.js', '/assets/richtext.js', '/assets/install.js', '/myf.png', '/favicon.png', '/icons/icon-192.png', '/icons/icon-512.png'
 ];
 

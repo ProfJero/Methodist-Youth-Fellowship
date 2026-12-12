@@ -278,6 +278,7 @@ export async function renderShell(active) {
         <nav class="main-nav" aria-label="Main">
           <a href="index.html"${cur('home')}><i class="fa-solid fa-house" aria-hidden="true"></i> Home</a>
           <a href="directory.html"${cur('community')}><i class="fa-solid fa-users" aria-hidden="true"></i> Community${lock}</a>
+          <a href="data.html"${cur('data')}><i class="fa-solid fa-wifi" aria-hidden="true"></i> Buy Data</a>
           ${session ? `
             <a href="profile.html"${cur('profile')} class="user-chip"><i class="fa-solid fa-circle-user" aria-hidden="true"></i> My Profile</a>
             <button class="nav-btn" type="button" data-logout><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i> Log out</button>
@@ -300,6 +301,7 @@ export async function renderShell(active) {
   tabbar.innerHTML = `
     <a href="index.html"${cur('home')}><i class="fa-solid fa-house" aria-hidden="true"></i>Home</a>
     <a href="directory.html"${cur('community')}><i class="fa-solid fa-users" aria-hidden="true"></i>Community</a>
+    <a href="data.html"${cur('data')}><i class="fa-solid fa-wifi" aria-hidden="true"></i>Data</a>
     ${session ? `
       <a href="profile.html"${cur('profile')}><i class="fa-solid fa-circle-user" aria-hidden="true"></i>Profile</a>
       <button type="button" data-logout><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>Log out</button>

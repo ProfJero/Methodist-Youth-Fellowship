@@ -167,3 +167,19 @@ test('other phone numbers typed by an admin', async () => {
   ]);
   assert.deepEqual(r.invalid, ['12345', 'Bad', 'hello']);
 });
+
+test('data bundles: Ghana number normalising and network detection', async () => {
+  const { toDataNumber, networkOf, normalizeNetwork } = await import('../../shared/api/lib/data.js');
+  assert.equal(toDataNumber('024 412 3456'), '233244123456');
+  assert.equal(toDataNumber('+233 (20) 123-4567'), '233201234567');
+  assert.equal(toDataNumber('00233554123456'), '233554123456');
+  assert.equal(toDataNumber('244123456'), '233244123456');
+  for (const bad of ['', '12345', '0144123456', '+447700900123', null]) assert.equal(toDataNumber(bad), '', String(bad));
+  assert.equal(networkOf('0244123456'), 'MTN');
+  assert.equal(networkOf('0501234567'), 'Telecel');
+  assert.equal(networkOf('0271234567'), 'AirtelTigo');
+  assert.equal(networkOf('0301234567'), null);
+  assert.equal(normalizeNetwork('AIRTELTIGO'), 'AirtelTigo');
+  assert.equal(normalizeNetwork('TELECEL'), 'Telecel');
+  assert.equal(normalizeNetwork('Glo'), null);
+});

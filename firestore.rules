@@ -174,6 +174,10 @@ service cloud.firestore {
     match /smsPayments/{id} {
       allow read, write: if false;
     }
+    // Data bundle orders: written and read only by the server (members see theirs via /api/data/orders).
+    match /dataOrders/{id} {
+      allow read, write: if false;
+    }
     match /smsSchedules/{id} {
       allow read, write: if false;
     }
